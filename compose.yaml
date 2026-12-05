@@ -1,4 +1,6 @@
-# 開発用の Valkey。mise run dev:valkey で起動する。
+# 開発用の Valkey と、さくさく六法のサーバー。
+#   - Valkey だけを起動する: mise run dev:valkey (docker compose up -d --wait valkey)
+#   - サーバーもイメージをビルドして起動する: docker compose --profile app up -d --build
 services:
   valkey:
     image: valkey/valkey:9.2.1-alpine
@@ -9,3 +11,16 @@ services:
       interval: 2s
       timeout: 2s
       retries: 10
+
+  sakusaku-roppou:
+    profiles: ["app"]
+    build: .
+    environment:
+      VALKEY_ADDR: valkey:6379
+    ports:
+      # 手元で使っているポートと重なるときは、SAKUSAKU_PORT と SAKUSAKU_METRICS_PORT で変える。
+      - "127.0.0.1:${SAKUSAKU_PORT:-8080}:8080"
+      - "127.0.0.1:${SAKUSAKU_METRICS_PORT:-9090}:9090"
+    depends_on:
+      valkey:
+        condition: service_healthy
