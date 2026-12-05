@@ -1,0 +1,8 @@
+# ビルドに使うのは go.mod、go.sum、cmd/、internal/ だけである。ほかはビルドの文脈に送らない。
+*
+!go.mod
+!go.sum
+!cmd/
+!internal/
+**/*_test.go
+**/testdata/

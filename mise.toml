@@ -1,0 +1,26 @@
+[tools]
+golangci-lint = "2.15.0" # go より先に置かないと、go/bin/ のバイナリが優先されてしまう
+go = "1.27.4"
+
+[tasks.test]
+run = "go test -race ./..."
+
+[tasks.lint]
+run = "golangci-lint run"
+
+[tasks.fmt]
+run = "golangci-lint fmt"
+
+# 開発用の Valkey を起動する。
+[tasks."dev:valkey"]
+run = "docker compose up -d --wait valkey"
+
+[tasks.run]
+env = { VALKEY_ADDR = "127.0.0.1:56379", LISTEN_ADDR = "127.0.0.1:18080", METRICS_ADDR = "127.0.0.1:19090" }
+run = "go run ./cmd/sakusaku-roppou"
+
+# Valkey を使うテストも含めて流す。
+[tasks."test:valkey"]
+depends = ["dev:valkey"]
+env = { SAKUSAKU_TEST_VALKEY_ADDR = "127.0.0.1:56379" }
+run = "go test -race ./..."

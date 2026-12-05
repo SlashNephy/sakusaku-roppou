@@ -1,0 +1,91 @@
+version: "2"
+
+run:
+  modules-download-mode: readonly
+
+linters:
+  default: all
+  disable:
+    - canonicalheader # HTTP ヘッダー名のキャメルケースを強制しない
+    - dupl # 重複コードを許可する
+    - err113 # 動的な error の生成を許可する
+    - exhaustruct # 非推奨。exhaustruct_v5 を使う
+    - exhaustruct_v5 # 構造体のフィールドをすべて書くことを強制しない
+    - funlen # 関数の長さを制限しない
+    - godoclint # godoc をシンボル名から始めることを強制しない
+    - godot # godoc の末尾に . を必要としない
+    - godox # TODO コメントを許可する
+    - gomodguard # 非推奨
+    - gosmopolitan # 日本語の文字列を許可する
+    - interfacebloat # interface のメソッド数を制限しない
+    - ireturn # interface を返す関数を許可する
+    - lll # 行の長さを制限しない
+    - mnd # マジックナンバーを検出しない
+    - noinlineerr # if err := f(); err != nil {} を許可する
+    - tagalign # struct tag を揃えない
+    - tagliatelle # struct tag の命名を強制しない (e-Gov と MCP の出力は snake_case)
+    - varnamelen # 短い変数名を許可する
+    - wrapcheck # 外部パッケージの error をそのまま返すことを許可する
+    - wsl # 非推奨
+    - wsl_v5 # 空行の入れ方を強制しない
+  settings:
+    depguard:
+      rules:
+        main:
+          list-mode: lax
+          deny:
+            - pkg: "github.com/pkg/errors"
+              desc: "標準の errors を使う"
+        # 層の依存は外側から内側へだけ向ける (設計書 10 章)。テストのコードは fixture を読むために層をまたいでよい。
+        domain-must-stay-pure:
+          list-mode: lax
+          files:
+            - "**/internal/domain/**"
+            - "!$test"
+          deny:
+            - pkg: "github.com/SlashNephy/sakusaku-roppou/internal/infrastructure"
+              desc: "domain はほかの層を import しない"
+            - pkg: "github.com/SlashNephy/sakusaku-roppou/internal/web"
+              desc: "domain はほかの層を import しない"
+        infrastructure-must-not-depend-on-web:
+          list-mode: lax
+          files:
+            - "**/internal/infrastructure/**"
+            - "!$test"
+          deny:
+            - pkg: "github.com/SlashNephy/sakusaku-roppou/internal/web"
+              desc: "infrastructure は web を import しない"
+        web-must-not-depend-on-infrastructure:
+          list-mode: lax
+          files:
+            - "**/internal/web/**"
+            - "!$test"
+          deny:
+            - pkg: "github.com/SlashNephy/sakusaku-roppou/internal/infrastructure"
+              desc: "web は infrastructure を interface を通して使い、具体的な実装は cmd で渡す"
+    cyclop:
+      max-complexity: 20
+    forbidigo:
+      forbid:
+        # ログには context を渡す (InfoContext など)。
+        - pattern: ^slog\.(Debug|Info|Warn|Error)$
+        - pattern: ^\(\*log/slog\.Logger\)\.(Debug|Info|Warn|Error)$
+      analyze-types: true
+  exclusions:
+    generated: strict
+    presets:
+      - comments
+      - common-false-positives
+      - legacy
+      - std-error-handling
+
+formatters:
+  enable:
+    - gci
+    - gofumpt
+  settings:
+    gci:
+      sections:
+        - standard
+        - default
+        - localmodule
