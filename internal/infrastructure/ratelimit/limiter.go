@@ -86,10 +86,14 @@ func (l *ValkeyLimiter) Allow(ctx context.Context, key string, limit int, window
 }
 
 // MemoryLimiter はインスタンス内のメモリで回数を数える Limiter である。
+// カウンターの数には上限を設け、クライアントの数だけメモリが増え続けないようにする。
 type MemoryLimiter struct {
 	mu       sync.Mutex
 	counters map[string]*memoryCounter
-	now      func() time.Time
+	capacity int
+	// sweptIndex は、古い窓のカウンターを最後に捨てたときの窓の番号である。
+	sweptIndex int64
+	now        func() time.Time
 }
 
 type memoryCounter struct {
@@ -99,46 +103,49 @@ type memoryCounter struct {
 
 var _ Limiter = new(MemoryLimiter)
 
-// NewMemoryLimiter は MemoryLimiter を作る。
-func NewMemoryLimiter() *MemoryLimiter {
-	return &MemoryLimiter{counters: map[string]*memoryCounter{}, now: time.Now}
+// DefaultMemoryCapacity は MemoryLimiter が持つカウンターの数の既定の上限である。
+const DefaultMemoryCapacity = 100_000
+
+// NewMemoryLimiter は MemoryLimiter を作る。capacity はカウンターの数の上限である。
+func NewMemoryLimiter(capacity int) *MemoryLimiter {
+	return &MemoryLimiter{counters: map[string]*memoryCounter{}, capacity: capacity, now: time.Now}
 }
 
 // Allow は窓ごとに回数を数え、上限以下なら許可する。
+// カウンターの数が上限に達しているときは、新しいキーを数えずに拒否する (fail closed)。
 func (l *MemoryLimiter) Allow(_ context.Context, key string, limit int, window time.Duration) (*Decision, error) {
 	now := l.now()
 	start, index := windowStart(now, window)
+	rejected := &Decision{Allowed: false, RetryAfter: start.Add(window).Sub(now)}
 
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
+	// 古い窓のカウンターは、窓が変わったときに 1 回だけまとめて捨てる。要求のたびには走査しない。
+	if index != l.sweptIndex {
+		for k, c := range l.counters {
+			if c.index != index {
+				delete(l.counters, k)
+			}
+		}
+		l.sweptIndex = index
+	}
+
 	c, ok := l.counters[key]
 	if !ok || c.index != index {
-		// 窓が変わったら数え直す。古い窓のカウンターは、ここで上書きして捨てる。
+		if !ok && len(l.counters) >= l.capacity {
+			return rejected, nil
+		}
 		c = &memoryCounter{index: index}
 		l.counters[key] = c
 	}
 	c.count++
-	if len(l.counters) > maxMemoryCounters {
-		l.evict(index)
-	}
 
 	if c.count <= limit {
 		return &Decision{Allowed: true}, nil
 	}
 
-	return &Decision{Allowed: false, RetryAfter: start.Add(window).Sub(now)}, nil
-}
-
-// maxMemoryCounters は、クライアントの数だけカウンターが増え続けないようにする上限である。
-const maxMemoryCounters = 100_000
-
-func (l *MemoryLimiter) evict(current int64) {
-	for k, c := range l.counters {
-		if c.index != current {
-			delete(l.counters, k)
-		}
-	}
+	return rejected, nil
 }
 
 // FallbackLimiter は primary で数え、primary が失敗したら fallback で数える Limiter である。

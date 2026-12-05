@@ -40,9 +40,60 @@ func allowN(t *testing.T, l ratelimit.Limiter, key string, limit, n int) int {
 func TestMemoryLimiter(t *testing.T) {
 	t.Parallel()
 
-	l := ratelimit.NewMemoryLimiter()
+	l := ratelimit.NewMemoryLimiter(ratelimit.DefaultMemoryCapacity)
 	assert.Equal(t, 3, allowN(t, l, "a", 3, 5), "上限までは許可し、超えたら拒否する")
 	assert.Equal(t, 3, allowN(t, l, "b", 3, 5), "キーごとに数える")
+}
+
+func TestMemoryLimiter_Capacity(t *testing.T) {
+	t.Parallel()
+
+	const window = 100 * time.Millisecond
+	l := ratelimit.NewMemoryLimiter(2)
+	allow := func(key string) bool {
+		d, err := l.Allow(context.Background(), key, 10, window)
+		require.NoError(t, err)
+
+		return d.Allowed
+	}
+
+	// 窓の境目をまたがないよう、窓が始まった直後から数える。
+	time.Sleep(time.Until(time.Now().Truncate(window).Add(window)))
+	assert.True(t, allow("a"))
+	assert.True(t, allow("b"))
+	assert.False(t, allow("c"), "カウンターの数が上限に達したら、新しいキーは数えずに拒否する")
+	assert.True(t, allow("a"), "すでに数えているキーは、上限に達しても数え続ける")
+
+	time.Sleep(window)
+	assert.True(t, allow("c"), "窓が変わると、古い窓のカウンターを捨てて新しいキーを数える")
+}
+
+func TestClientLimiter_AllowClient(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		client  string
+		wantKey string
+	}{
+		{name: "IPv4 はアドレスごとに数える", client: "198.51.100.1", wantKey: "client:198.51.100.1"},
+		{name: "IPv6 は /64 ごとに数える", client: "2001:db8:1:2:3:4:5:6", wantKey: "client:2001:db8:1:2::/64"},
+		{name: "IPv4 射影の IPv6 は IPv4 として数える", client: "::ffff:198.51.100.1", wantKey: "client:198.51.100.1"},
+		{name: "読めない値はそのまま数える", client: "unknown", wantKey: "client:unknown"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			limiter := ratelimitmock.NewMockLimiter(gomock.NewController(t))
+			limiter.EXPECT().Allow(gomock.Any(), tt.wantKey, 60, time.Minute).Return(&ratelimit.Decision{Allowed: true}, nil)
+
+			allowed, _, err := ratelimit.NewClientLimiter(limiter, 60).AllowClient(context.Background(), tt.client)
+			require.NoError(t, err)
+			assert.True(t, allowed)
+		})
+	}
 }
 
 // failingLimiter は常に失敗する Limiter のモックを作る。
@@ -65,7 +116,7 @@ func TestFallbackLimiter(t *testing.T) {
 		limit   int
 		want    int
 	}{
-		{name: "primary が使えれば primary で数える", primary: func(*testing.T) ratelimit.Limiter { return ratelimit.NewMemoryLimiter() }, divisor: 4, limit: 8, want: 8},
+		{name: "primary が使えれば primary で数える", primary: func(*testing.T) ratelimit.Limiter { return ratelimit.NewMemoryLimiter(ratelimit.DefaultMemoryCapacity) }, divisor: 4, limit: 8, want: 8},
 		{name: "primary が失敗すれば、上限を divisor で割って fallback で数える", primary: failingLimiter, divisor: 4, limit: 8, want: 2},
 		{name: "primary がなければ fallback で数える", primary: func(*testing.T) ratelimit.Limiter { return nil }, divisor: 1, limit: 8, want: 8},
 		{name: "割った上限は 1 を下回らない", primary: failingLimiter, divisor: 10, limit: 3, want: 1},
@@ -75,7 +126,7 @@ func TestFallbackLimiter(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			l := ratelimit.NewFallbackLimiter(tt.primary(t), ratelimit.NewMemoryLimiter(), tt.divisor, slog.New(slog.DiscardHandler))
+			l := ratelimit.NewFallbackLimiter(tt.primary(t), ratelimit.NewMemoryLimiter(ratelimit.DefaultMemoryCapacity), tt.divisor, slog.New(slog.DiscardHandler))
 			assert.Equal(t, tt.want, allowN(t, l, "k", tt.limit, 20))
 		})
 	}
