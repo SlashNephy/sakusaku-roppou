@@ -573,7 +573,8 @@ internal/web/                 MCP ツールの登録と入出力の型、cursor 
 - 依存関係は Renovate で更新する。
 - GitHub Actions で次のことを行う。
   - CI（`ci.yml`）: PR と main への push で、lint（golangci-lint、`go mod tidy`、actionlint、生成したモックの差分）と、Valkey を立てたテストを動かす。
-  - イメージ（`image.yml`）: amd64 と arm64 でビルドし、amd64 のイメージを読み取り専用で起動して、`/healthz`、`/readyz`、MCP の `initialize` と `tools/list` を確かめる。main への push では `edge`、タグ（`v*`）では版のタグを付けて `ghcr.io/slashnephy/sakusaku-roppou` に公開する。PR では公開しない。
+  - イメージ（`image.yml`）: amd64 と arm64 でビルドし、amd64 のイメージを読み取り専用で起動して、`/healthz`、`/readyz`、MCP の `initialize` と `tools/list` を確かめる。main への push では `edge`、タグ（`v*`）では版のタグを付けて `ghcr.io/slashnephy/sakusaku-roppou` に公開する。
+    - ビルドと起動の確認はパッケージへの書き込み権限なしで動かし、公開のジョブにだけ書き込み権限を付ける。公開のジョブは PR では動かさない。
   - actions はタグで指定し、コミットは `gh actions-lock` で `.github/workflows/actions.lock` に固定する。
 - コンテナイメージは distroless を基にしたマルチステージビルドで作る。
 
