@@ -1,0 +1,11 @@
+# 開発用の Valkey。mise run dev:valkey で起動する。
+services:
+  valkey:
+    image: valkey/valkey:9.2.1-alpine
+    ports:
+      - "127.0.0.1:56379:6379"
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 2s
+      timeout: 2s
+      retries: 10
