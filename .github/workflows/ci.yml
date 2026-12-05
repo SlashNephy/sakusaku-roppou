@@ -36,6 +36,21 @@ jobs:
           go generate ./...
           git diff --exit-code
 
+  # 配布の設定 (.goreleaser.yaml) を検査し、公開せずにアーカイブを作れるかを確認する。
+  goreleaser:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          # スナップショットの版を前のタグから決めるので、タグを含めて取得する。
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: jdx/mise-action@v5.3.0
+      - run: goreleaser check
+      - run: goreleaser release --snapshot --clean
+
   test:
     runs-on: ubuntu-latest
     permissions:

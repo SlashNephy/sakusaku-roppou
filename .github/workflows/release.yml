@@ -1,0 +1,41 @@
+name: Release
+
+# タグ (v*) を push すると、Linux、macOS、Windows の amd64 と arm64 のバイナリを GitHub Releases に公開する (設計書 12 章)。
+# 同じタグで、image.yml がコンテナイメージを ghcr.io に公開する。
+# 配布の設定 (.goreleaser.yaml) を変えた PR では、CI (ci.yml) の goreleaser のジョブが、公開せずに作れるかを確認する。
+on:
+  push:
+    tags:
+      - v*
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    # id-token と attestations は、配布するアーカイブに出所の証明を付けるのに使う。
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          # 変更履歴を前のタグから作るので、タグを含めて取得する。
+          fetch-depth: 0
+          persist-credentials: false
+      # 公開するバイナリには、キャッシュから復元したツールを使わない。
+      - uses: jdx/mise-action@v5.3.0
+        with:
+          cache: false
+      - run: goreleaser release --clean
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      # 配布するアーカイブに、このリポジトリのこの workflow で作ったことを示す証明 (Sigstore) を付ける。
+      - uses: actions/attest@v4.2.2
+        with:
+          subject-checksums: dist/checksums.txt

@@ -50,6 +50,7 @@
 | `mise run test:valkey` | Valkey を起動し、Valkey を使うテストも含めて実行する |
 | `mise run lint` | golangci-lint を実行する |
 | `mise run fmt` | コードを整形する |
+| `mise run release:snapshot` | 公開せずに、リリースのアーカイブを `dist/` に作る |
 
 lint の指摘は設定やコメント（`//nolint`）で抑えずに、コードを直して解消します。
 
@@ -57,6 +58,11 @@ lint の指摘は設定やコメント（`//nolint`）で抑えずに、コー�
 
 - GitHub Actions の actions は、`uses:` にタグで書き、コミットは `gh actions-lock` で `.github/workflows/actions.lock` に固定します。actions を足したり上げたりしたら、`gh actions-lock` を実行します。
 - ワークフローを変えたら、`mise x -- actionlint` で検査します。
+
+## リリース
+
+- 版は SemVer（`v1.2.3`）にします。main のコミットにタグ（`v*`）を打って push すると、`release.yml` がバイナリを GitHub Releases に、`image.yml` がコンテナイメージを ghcr.io に公開します。
+- 配布の設定（`.goreleaser.yaml`）を変えたら、`mise run release:snapshot` で公開せずにアーカイブを作れるかを確かめます。
 
 ## 日本語の文章
 

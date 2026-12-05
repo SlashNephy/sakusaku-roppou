@@ -569,14 +569,16 @@ internal/web/                 MCP ツールの登録と入出力の型、cursor 
 
 ## 12. 開発と配布
 
-- Go と開発ツール（golangci-lint、actionlint、shellcheck）は、mise で導入して固定する。
+- Go と開発ツール（golangci-lint、actionlint、shellcheck、GoReleaser）は、mise で導入して固定する。
 - 依存関係は Renovate で更新する。
 - GitHub Actions で次のことを行う。
-  - CI（`ci.yml`）: PR と main への push で、lint（golangci-lint、`go mod tidy`、actionlint、生成したモックの差分）と、Valkey を立てたテストを動かす。
+  - CI（`ci.yml`）: PR と main への push で、lint（golangci-lint、`go mod tidy`、actionlint、生成したモックの差分）と、Valkey を立てたテストを動かす。GoReleaser の設定を検査し、公開せずにアーカイブを作れるかも確かめる。
   - イメージ（`image.yml`）: amd64 と arm64 でビルドし、amd64 のイメージを読み取り専用で起動して、`/healthz`、`/readyz`、MCP の `initialize` と `tools/list` を確かめる。main への push では `edge`、タグ（`v*`）では版のタグを付けて `ghcr.io/slashnephy/sakusaku-roppou` に公開する。
     - ビルドと起動の確認はパッケージへの書き込み権限なしで動かし、公開のジョブにだけ書き込み権限を付ける。公開のジョブは PR では動かさない。
+  - リリース（`release.yml`）: タグ（`v*`）の push で、GoReleaser が Linux、macOS、Windows の amd64 と arm64 のバイナリを GitHub Releases に公開する。配布するアーカイブには、出所の証明（attestation）を付ける。
   - actions はタグで指定し、コミットは `gh actions-lock` で `.github/workflows/actions.lock` に固定する。
 - コンテナイメージは distroless を基にしたマルチステージビルドで作る。
+- 版は SemVer（`v1.2.3`）とし、main のコミットにタグを打ってリリースする。バイナリとコンテナイメージには、同じ版を `main.version` として埋め込む。
 
 ## 13. 実装者に委ねる事項
 
