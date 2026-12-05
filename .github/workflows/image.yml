@@ -1,0 +1,94 @@
+name: Image
+
+# コンテナイメージを amd64 と arm64 でビルドし、main とタグ (v*) では ghcr.io に公開する。
+# PR ではビルドと起動の確認だけを行い、公開しない。
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+    tags:
+      - v*
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-qemu-action@v4.4.0
+      - uses: docker/setup-buildx-action@v4.4.1
+      - id: meta
+        uses: docker/metadata-action@v6.2.0
+        with:
+          images: ghcr.io/slashnephy/sakusaku-roppou
+          flavor: |
+            latest=false
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=edge,branch=main
+            type=ref,event=pr
+
+      # 公開する前に、amd64 のイメージを読み取り専用のルートファイルシステムで起動できるかを確認する。
+      - uses: docker/build-push-action@v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          tags: sakusaku-roppou:smoke
+          build-args: |
+            VERSION=${{ steps.meta.outputs.version }}
+          # キャッシュは読むだけにする。amd64 だけのこのビルドが書くと、arm64 の層がキャッシュから消える。
+          cache-from: type=gha
+      - name: Smoke test
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -eux
+          test "$(docker inspect sakusaku-roppou:smoke -f '{{.Config.User}}')" = 65532:65532
+          # Valkey がなくても縮退して起動するので、つながらない接続先を渡して起動を確かめる。
+          docker run -d --name smoke --read-only --cap-drop ALL --security-opt no-new-privileges \
+            -p 127.0.0.1:8080:8080 -e VALKEY_ADDR=127.0.0.1:6379 sakusaku-roppou:smoke
+          for _ in $(seq 1 30); do curl -fsS http://127.0.0.1:8080/healthz && break; sleep 1; done
+          curl -fsS http://127.0.0.1:8080/readyz
+          # MCP の initialize に応え、ビルドの引数で渡したバージョンを名乗るか。
+          curl -fsS -X POST http://127.0.0.1:8080/mcp \
+            -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
+            -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"smoke","version":"0"}}}' \
+            | jq -e --arg v "$VERSION" '.result.serverInfo.version == $v'
+          # 6 つのツールが登録されているか。
+          curl -fsS -X POST http://127.0.0.1:8080/mcp \
+            -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
+            -d '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
+            | jq -e '.result.tools | length == 6'
+          docker rm -f smoke
+
+      - if: github.event_name != 'pull_request'
+        uses: docker/login-action@v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            VERSION=${{ steps.meta.outputs.version }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

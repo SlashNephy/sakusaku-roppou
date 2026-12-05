@@ -1,0 +1,61 @@
+name: CI
+
+# PR と main への push で、lint とテストを動かす。イメージのビルドと公開は image.yml が受け持つ。
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  # pull_request では github.ref が refs/pull/N/merge になるため head_ref でまとめる
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      # Go、golangci-lint、actionlint は mise.toml と mise.lock で固定したものを入れる。
+      - uses: jdx/mise-action@v5.3.0
+      - run: golangci-lint run ./...
+      - run: golangci-lint fmt --diff
+      - run: go mod tidy -diff
+      - run: actionlint
+      # テストのモックは mockgen で生成する。interface を変えたのに生成し直していなければ、差分が出る。
+      - name: Check generated mocks
+        run: |
+          go generate ./...
+          git diff --exit-code
+
+  test:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    # 全インスタンスで流量制限の回数を共有するテスト (SAKUSAKU_TEST_VALKEY_ADDR) のために、Valkey を立てる。
+    services:
+      valkey:
+        image: valkey/valkey:9.2.1-alpine@sha256:89a978dab433c98ba6dfcd06cb94a8adb57ccc465306d35e4e03bd3ce5083b66
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "valkey-cli ping"
+          --health-interval 2s
+          --health-timeout 2s
+          --health-retries 10
+    env:
+      SAKUSAKU_TEST_VALKEY_ADDR: 127.0.0.1:6379
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@v5.3.0
+      - run: go test -race ./...
