@@ -61,11 +61,12 @@ func TestMemoryLimiter_Capacity(t *testing.T) {
 	time.Sleep(time.Until(time.Now().Truncate(window).Add(window)))
 	assert.True(t, allow("a"))
 	assert.True(t, allow("b"))
-	assert.False(t, allow("c"), "カウンターの数が上限に達したら、新しいキーは数えずに拒否する")
-	assert.True(t, allow("a"), "すでに数えているキーは、上限に達しても数え続ける")
+	assert.True(t, allow("c"), "カウンターの数が上限に達しても、新しいキーを締め出さない")
+	assert.Equal(t, 2, l.Len(), "既存のカウンターを捨てて、上限を守る")
 
 	time.Sleep(window)
-	assert.True(t, allow("c"), "窓が変わると、古い窓のカウンターを捨てて新しいキーを数える")
+	assert.True(t, allow("d"))
+	assert.Equal(t, 1, l.Len(), "窓が変わると、古い窓のカウンターをまとめて捨てる")
 }
 
 func TestClientLimiter_AllowClient(t *testing.T) {

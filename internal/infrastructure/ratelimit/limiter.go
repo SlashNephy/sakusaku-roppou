@@ -112,7 +112,9 @@ func NewMemoryLimiter(capacity int) *MemoryLimiter {
 }
 
 // Allow は窓ごとに回数を数え、上限以下なら許可する。
-// カウンターの数が上限に達しているときは、新しいキーを数えずに拒否する (fail closed)。
+// カウンターの数が上限に達しているときは、既存のカウンターを無作為に 1 つ捨ててから新しいキーを数える。
+// 新しいキーを拒否すると、多数のキーを作られたときにほかの利用者まで締め出されるためである。
+// 捨てられたキーは回数を数え直すことになるが、メモリの上限は守れる。
 func (l *MemoryLimiter) Allow(_ context.Context, key string, limit int, window time.Duration) (*Decision, error) {
 	now := l.now()
 	start, index := windowStart(now, window)
@@ -134,7 +136,12 @@ func (l *MemoryLimiter) Allow(_ context.Context, key string, limit int, window t
 	c, ok := l.counters[key]
 	if !ok || c.index != index {
 		if !ok && len(l.counters) >= l.capacity {
-			return rejected, nil
+			// map の走査の順番は無作為なので、最初の 1 つを捨てる。
+			for k := range l.counters {
+				delete(l.counters, k)
+
+				break
+			}
 		}
 		c = &memoryCounter{index: index}
 		l.counters[key] = c
@@ -146,6 +153,14 @@ func (l *MemoryLimiter) Allow(_ context.Context, key string, limit int, window t
 	}
 
 	return rejected, nil
+}
+
+// Len は保持しているカウンターの数を返す。
+func (l *MemoryLimiter) Len() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	return len(l.counters)
 }
 
 // FallbackLimiter は primary で数え、primary が失敗したら fallback で数える Limiter である。
