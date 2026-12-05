@@ -51,7 +51,14 @@ func main() {
 	}
 }
 
-func version() string {
+// version はビルド時に -ldflags "-X main.version=..." で埋め込むバージョンである。
+// コンテナのビルドでは .git がなく、Go がバージョンを読めないので、ビルドの引数で渡す。
+var version = ""
+
+func appVersion() string {
+	if version != "" {
+		return version
+	}
 	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" {
 		return info.Main.Version
 	}
@@ -72,7 +79,7 @@ func run() error {
 	defer stop()
 
 	m := metrics.New()
-	ver := version()
+	ver := appVersion()
 
 	// Valkey に接続できなければ、キャッシュなしで、流量制限はインスタンス内で数えて動く (設計書 7 章)。
 	// 起動時に接続できなくても、接続できるまで試み続ける。
