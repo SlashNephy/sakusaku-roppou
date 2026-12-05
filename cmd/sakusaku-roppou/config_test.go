@@ -4,6 +4,7 @@ import (
 	"log/slog"
 	"net/netip"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -31,16 +32,19 @@ func TestLoadConfig(t *testing.T) {
 				"LOG_LEVEL":       "debug",
 			},
 			want: &config{
-				ListenAddr:        ":8080",
-				MetricsAddr:       ":9090",
-				ValkeyAddr:        "valkey:6379",
-				EGovBaseURL:       "https://laws.e-gov.go.jp/api/2",
-				EGovRateLimit:     5,
-				ExpectedInstances: 2,
-				ClientRateLimit:   60,
-				TrustedProxies:    []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8"), netip.MustParsePrefix("fd00::/8")},
-				MaxOutputChars:    60000,
-				LogLevel:          slog.LevelDebug,
+				ListenAddr:          ":8080",
+				MetricsAddr:         ":9090",
+				ValkeyAddr:          "valkey:6379",
+				EGovBaseURL:         "https://laws.e-gov.go.jp/api/2",
+				EGovRateLimit:       5,
+				EGovClientRateLimit: 2,
+				ExpectedInstances:   2,
+				ClientRateLimit:     60,
+				TrustedProxies:      []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8"), netip.MustParsePrefix("fd00::/8")},
+				MaxOutputChars:      60000,
+				LogLevel:            slog.LevelDebug,
+				ToolTimeout:         time.Minute,
+				ShutdownDelay:       5 * time.Second,
 			},
 		},
 		{name: "VALKEY_ADDR は必須", env: map[string]string{}, wantErr: envValkeyAddr},
@@ -50,7 +54,7 @@ func TestLoadConfig(t *testing.T) {
 
 	keys := []string{
 		"LISTEN_ADDR", "METRICS_ADDR", envValkeyAddr, "EGOV_BASE_URL", envEGovRateLimit, "EXPECTED_INSTANCES",
-		"CLIENT_RATE_LIMIT", envTrustedProxies, "MAX_OUTPUT_CHARS", "LOG_LEVEL",
+		"CLIENT_RATE_LIMIT", envTrustedProxies, "MAX_OUTPUT_CHARS", "LOG_LEVEL", "EGOV_CLIENT_RATE_LIMIT", "TOOL_TIMEOUT", "SHUTDOWN_DELAY",
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

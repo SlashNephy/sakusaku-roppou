@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"runtime/debug"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -79,6 +80,8 @@ func run() error {
 	defer stop()
 
 	m := metrics.New()
+	ready := new(atomic.Bool)
+	ready.Store(true)
 	ver := appVersion()
 
 	// Valkey に接続できなければ、キャッシュなしで、流量制限はインスタンス内で数えて動く (設計書 7 章)。
@@ -102,7 +105,12 @@ func run() error {
 	// 再試行の 1 回ごとに流量制限とメトリクスを通し、キャッシュに当たれば e-Gov を呼ばない。
 	fetcher = metrics.NewEGovFetcher(fetcher, m)
 	upstreamLimiter := ratelimit.NewFallbackLimiter(sharedLimiter, ratelimit.NewMemoryLimiter(ratelimit.DefaultMemoryCapacity), cfg.ExpectedInstances, logger)
-	fetcher = ratelimit.NewFetcher(fetcher, upstreamLimiter, cfg.EGovRateLimit, egovMaxWait, m.ObserveEGovRateLimited)
+	fetcher = ratelimit.NewFetcher(fetcher, upstreamLimiter, &ratelimit.FetcherOptions{
+		Limit:       cfg.EGovRateLimit,
+		ClientLimit: cfg.EGovClientRateLimit,
+		MaxWait:     egovMaxWait,
+		Observer:    m.ObserveEGovRateLimited,
+	})
 	fetcher = egov.NewRetryFetcher(fetcher, egovMaxRetries, egovBackoff)
 	fetcher, err = cache.NewFetcher(fetcher, store, cache.DefaultTTLs(), logger, m.ObserveCache)
 	if err != nil {
@@ -120,6 +128,8 @@ func run() error {
 		Observer:       m,
 		Logger:         logger,
 		MaxRequestBody: maxRequestBody,
+		ToolTimeout:    cfg.ToolTimeout,
+		Ready:          ready.Load,
 	}
 	mcpServer, err := web.NewMCPServer(opts)
 	if err != nil {
@@ -130,7 +140,18 @@ func run() error {
 	metricsHandler.GET("/metrics", echo.WrapHandler(promhttp.HandlerFor(m.Registry, promhttp.HandlerOpts{})))
 
 	// SIGTERM を受けたら、処理中の要求を終えてから止まる。
-	g, gctx := errgroup.WithContext(ctx)
+	// SIGTERM を受けたら、まず /readyz を 503 にしてロードバランサーから外れるのを待ち、それから停止を始める。
+	serveCtx, stopServing := context.WithCancel(context.WithoutCancel(ctx))
+	defer stopServing()
+	go func() {
+		<-ctx.Done()
+		ready.Store(false)
+		logger.InfoContext(serveCtx, "shutting down: stopped accepting new requests", slog.Duration("delay", cfg.ShutdownDelay))
+		time.Sleep(cfg.ShutdownDelay)
+		stopServing()
+	}()
+
+	g, gctx := errgroup.WithContext(serveCtx)
 	for addr, handler := range map[string]http.Handler{
 		cfg.ListenAddr:  web.NewHandler(mcpServer, opts),
 		cfg.MetricsAddr: metricsHandler,

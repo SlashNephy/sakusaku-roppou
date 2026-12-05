@@ -4,6 +4,9 @@
 services:
   valkey:
     image: valkey/valkey:9.2.1-alpine
+    # キャッシュと流量制限のカウンターは、どちらも TTL を持つ。メモリが上限に達したら、TTL を持つキーから
+    # 使われていないものを消す (設計書 7.3 節)。
+    command: ["valkey-server", "--maxmemory", "256mb", "--maxmemory-policy", "volatile-lru"]
     ports:
       - "127.0.0.1:56379:6379"
     healthcheck:

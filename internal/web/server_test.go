@@ -33,6 +33,7 @@ const (
 )
 
 const (
+	serverName      = "sakusaku-roppou-test"
 	civilLawID      = "129AC0000000089"
 	civilRevisionID = civilLawID + "_20260624_508AC0000000045"
 	maxChars        = 60000
@@ -65,7 +66,7 @@ func newTestServer(t *testing.T) *testServer {
 	observer.EXPECT().ObserveClientRateLimited().AnyTimes()
 
 	opts := &web.Options{
-		Name:           "sakusaku-roppou-test",
+		Name:           serverName,
 		Version:        "test",
 		Service:        service,
 		ClientLimiter:  limiter,
@@ -343,7 +344,7 @@ func TestHandler_ClientIP(t *testing.T) {
 			observer.EXPECT().ObserveClientRateLimited()
 
 			opts := &web.Options{
-				Name:           "sakusaku-roppou-test",
+				Name:           serverName,
 				Version:        "v0.0.0",
 				Service:        mock.NewMockLawService(ctrl),
 				ClientLimiter:  limiter,
@@ -371,5 +372,35 @@ func TestHandler_ClientIP(t *testing.T) {
 			assert.Equal(t, http.StatusOK, rec.Code)
 			assert.Contains(t, rec.Body.String(), "rate limit exceeded")
 		})
+	}
+}
+
+func TestHandler_Readyz(t *testing.T) {
+	t.Parallel()
+
+	for _, ready := range []bool{true, false} {
+		ctrl := gomock.NewController(t)
+		opts := &web.Options{
+			Name:           serverName,
+			Version:        "v0.0.0",
+			Service:        mock.NewMockLawService(ctrl),
+			ClientLimiter:  mock.NewMockClientLimiter(ctrl),
+			Observer:       mock.NewMockObserver(ctrl),
+			Logger:         slog.New(slog.DiscardHandler),
+			MaxRequestBody: 1 << 20,
+			Ready:          func() bool { return ready },
+		}
+		mcpServer, err := web.NewMCPServer(opts)
+		require.NoError(t, err)
+
+		rec := httptest.NewRecorder()
+		web.NewHandler(mcpServer, opts).ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/readyz", nil))
+
+		want := http.StatusOK
+		if !ready {
+			// 停止を始めたら 503 を返し、ロードバランサーに新しい要求を送らないよう知らせる。
+			want = http.StatusServiceUnavailable
+		}
+		assert.Equal(t, want, rec.Code)
 	}
 }

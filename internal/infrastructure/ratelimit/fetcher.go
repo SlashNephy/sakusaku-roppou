@@ -5,57 +5,99 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/SlashNephy/sakusaku-roppou/internal/domain"
 	"github.com/SlashNephy/sakusaku-roppou/internal/infrastructure/egov"
 )
 
-// ErrBusy は e-Gov への要求の上限に達し、待っても順番が来なかったことを示す。
-// 再試行しても同じ結果になるので、egov.ErrNotRetryable を包む。
-var ErrBusy = fmt.Errorf("e-Gov API is busy: too many requests from this server: %w", egov.ErrNotRetryable)
+// 待っても順番が来なかったことを示すエラー。再試行しても同じ結果になるので、egov.ErrNotRetryable を包む。
+var (
+	// ErrBusy は e-Gov への要求が全体の上限に達したことを示す。
+	ErrBusy = fmt.Errorf("e-Gov API is busy: too many requests from this server: %w", egov.ErrNotRetryable)
+	// ErrClientBusy は 1 つのクライアントからの e-Gov への要求が上限に達したことを示す。
+	ErrClientBusy = fmt.Errorf("too many e-Gov API requests from this client. Try again later: %w", egov.ErrNotRetryable)
+)
 
 // upstreamKey は e-Gov への要求を数えるカウンターのキーである。
 const upstreamKey = "egov"
 
-// Fetcher は e-Gov への要求を全インスタンスの合計で limit 回/秒に制限する egov.Fetcher のデコレーターである。
-// 上限に達したときは、次の窓まで待つ。maxWait 待っても順番が来なければ ErrBusy を返す。
+// Fetcher は e-Gov への要求を制限する egov.Fetcher のデコレーターである。
+// 全インスタンスの合計で limit 回/秒に、ctx にクライアントがあればクライアントごとにも clientLimit 回/秒に制限する。
+// クライアントごとにも数えるのは、キャッシュに当たらない要求を続ける少数のクライアントが、全体の枠を使い切らないようにするためである。
+// キャッシュはこのデコレーターの外側にあるので、キャッシュに当たった要求は数えない。
+// 上限に達したときは、次の窓まで待つ。maxWait 待っても順番が来なければエラーを返す。
 type Fetcher struct {
-	next     egov.Fetcher
-	limiter  Limiter
-	limit    int
-	maxWait  time.Duration
-	observer func()
+	next        egov.Fetcher
+	limiter     Limiter
+	limit       int
+	clientLimit int
+	maxWait     time.Duration
+	observer    func()
 }
 
 var _ egov.Fetcher = new(Fetcher)
 
-// NewFetcher は Fetcher を作る。observer は拒否したときに呼ばれる。nil でもよい。
-func NewFetcher(next egov.Fetcher, limiter Limiter, limit int, maxWait time.Duration, observer func()) *Fetcher {
+// FetcherOptions は Fetcher の設定である。
+type FetcherOptions struct {
+	// Limit は全インスタンスの合計の上限 (回/秒) である。
+	Limit int
+	// ClientLimit はクライアントごとの上限 (回/秒) である。
+	ClientLimit int
+	MaxWait     time.Duration
+	// Observer は拒否したときに呼ばれる。nil でもよい。
+	Observer func()
+}
+
+// NewFetcher は Fetcher を作る。
+func NewFetcher(next egov.Fetcher, limiter Limiter, opts *FetcherOptions) *Fetcher {
+	observer := opts.Observer
 	if observer == nil {
 		observer = func() {}
 	}
 
-	return &Fetcher{next: next, limiter: limiter, limit: limit, maxWait: maxWait, observer: observer}
+	return &Fetcher{
+		next:        next,
+		limiter:     limiter,
+		limit:       opts.Limit,
+		clientLimit: opts.ClientLimit,
+		maxWait:     opts.MaxWait,
+		observer:    observer,
+	}
 }
 
-// Fetch は順番が来るまで待ってから next を呼ぶ。
+// Fetch は、クライアントごとと全体の順番が来るまで待ってから next を呼ぶ。
 func (f *Fetcher) Fetch(ctx context.Context, req *egov.Request) (*egov.Response, error) {
 	deadline := time.Now().Add(f.maxWait)
-	for {
-		d, err := f.limiter.Allow(ctx, upstreamKey, f.limit, time.Second)
-		if err != nil {
+	if client, ok := domain.ClientFromContext(ctx); ok {
+		if err := f.wait(ctx, "egov-client:"+clientKey(client), f.clientLimit, deadline, ErrClientBusy); err != nil {
 			return nil, err
 		}
+	}
+	if err := f.wait(ctx, upstreamKey, f.limit, deadline, ErrBusy); err != nil {
+		return nil, err
+	}
+
+	return f.next.Fetch(ctx, req)
+}
+
+// wait は key の順番が来るまで待つ。deadline までに順番が来なければ busy を返す。
+func (f *Fetcher) wait(ctx context.Context, key string, limit int, deadline time.Time, busy error) error {
+	for {
+		d, err := f.limiter.Allow(ctx, key, limit, time.Second)
+		if err != nil {
+			return err
+		}
 		if d.Allowed {
-			return f.next.Fetch(ctx, req)
+			return nil
 		}
 		if time.Now().Add(d.RetryAfter).After(deadline) {
 			f.observer()
 
-			return nil, ErrBusy
+			return busy
 		}
 
 		select {
 		case <-ctx.Done():
-			return nil, ctx.Err()
+			return ctx.Err()
 		case <-time.After(d.RetryAfter):
 		}
 	}

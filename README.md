@@ -54,13 +54,16 @@ claude mcp add --transport http sakusaku-roppou http://localhost:8080/mcp
 | `METRICS_ADDR` | `:9090` | Prometheus のメトリクス（`/metrics`）の待ち受けアドレス |
 | `EGOV_BASE_URL` | `https://laws.e-gov.go.jp/api/2` | e-Gov 法令 API のベース URL |
 | `EGOV_RATE_LIMIT` | `5` | e-Gov への要求の上限（全インスタンスの合計、回/秒） |
+| `EGOV_CLIENT_RATE_LIMIT` | `2` | e-Gov への要求のクライアント IP ごとの上限（回/秒） |
 | `EXPECTED_INSTANCES` | `2` | Valkey に接続できないときに、e-Gov への上限を割り振るインスタンス数 |
 | `CLIENT_RATE_LIMIT` | `60` | クライアント IP ごとのツール呼び出しの上限（回/分） |
-| `TRUSTED_PROXIES` | （空） | `X-Forwarded-For` を信頼するプロキシの CIDR（カンマ区切り） |
+| `TRUSTED_PROXIES` | （空） | `X-Forwarded-For` を信頼するプロキシの CIDR（カンマ区切り）。ロードバランサーを置くときは必ず設定する |
 | `MAX_OUTPUT_CHARS` | `60000` | 本文の 1 回の出力の上限（文字数） |
 | `LOG_LEVEL` | `info` | ログの出力レベル |
+| `TOOL_TIMEOUT` | `60s` | 1 回のツール呼び出し全体の期限 |
+| `SHUTDOWN_DELAY` | `5s` | SIGTERM を受けてから停止を始めるまでの待ち時間。その間 `/readyz` は 503 を返す |
 
-Valkey は e-Gov の応答のキャッシュと流量制限のカウンターを、インスタンスの間で共有するために使います。Valkey に接続できないときも、キャッシュなしで動き続けます。
+Valkey は e-Gov の応答のキャッシュと流量制限のカウンターを、インスタンスの間で共有するために使います。Valkey は必須ですが、障害で接続できないときも、キャッシュなしで動き続けます。Valkey にはメモリの上限を設定し、`maxmemory-policy` を `volatile-lru` にしてください（`compose.yaml` を参照）。
 
 ## 開発
 

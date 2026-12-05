@@ -12,6 +12,8 @@ import (
 
 	"github.com/labstack/echo/v5"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/SlashNephy/sakusaku-roppou/internal/domain"
 )
 
 //go:generate go tool mockgen -source=server.go -destination=mock/server.go -package=mock
@@ -52,6 +54,10 @@ type Options struct {
 	Observer       Observer
 	Logger         *slog.Logger
 	MaxRequestBody int64
+	// ToolTimeout は 1 回のツール呼び出し全体の期限である。e-Gov への要求の待ちと再試行も含む。
+	ToolTimeout time.Duration
+	// Ready は要求を受け付けられるかを返す。停止を始めたら false を返し、/readyz を 503 にする。
+	Ready func() bool
 }
 
 // NewMCPServer は MCP サーバーを作り、ツールを登録する。
@@ -104,6 +110,11 @@ func addTool[In, Out any](srv *mcp.Server, opts *Options, tool *mcp.Tool, fn fun
 
 	mcp.AddTool(srv, tool, func(ctx context.Context, _ *mcp.CallToolRequest, in In) (*mcp.CallToolResult, *Out, error) {
 		start := time.Now()
+		if opts.ToolTimeout > 0 {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, opts.ToolTimeout)
+			defer cancel()
+		}
 		out, err := fn(ctx, &in)
 		elapsed := time.Since(start)
 
@@ -133,6 +144,8 @@ func rateLimitMiddleware(opts *Options) mcp.Middleware {
 				return next(ctx, method, req)
 			}
 
+			// e-Gov への要求をクライアントごとに数えられるよう、クライアントを ctx に入れて渡す。
+			ctx = domain.WithClient(ctx, ip)
 			allowed, retryAfter, err := opts.ClientLimiter.AllowClient(ctx, ip)
 			if err != nil {
 				// 制限を判定できなければ、呼び出しは通す。
@@ -180,8 +193,13 @@ func NewHandler(srv *mcp.Server, opts *Options) *echo.Echo {
 	e.GET("/healthz", func(c *echo.Context) error {
 		return c.NoContent(http.StatusOK)
 	})
-	// Valkey に接続できなくても縮退して動くので、準備確認は常に成功させる。
+	// Valkey に接続できなくても縮退して動くので、準備確認は Valkey を見ない。
+	// 停止を始めたら 503 を返し、ロードバランサーに新しい要求を送らないよう知らせる。
 	e.GET("/readyz", func(c *echo.Context) error {
+		if opts.Ready != nil && !opts.Ready() {
+			return c.NoContent(http.StatusServiceUnavailable)
+		}
+
 		return c.NoContent(http.StatusOK)
 	})
 
