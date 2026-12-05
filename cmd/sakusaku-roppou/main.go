@@ -94,7 +94,7 @@ func run() error {
 	// 内側から、メトリクス、e-Gov 全体の流量制限、再試行、キャッシュの順に包む。
 	// 再試行の 1 回ごとに流量制限とメトリクスを通し、キャッシュに当たれば e-Gov を呼ばない。
 	fetcher = metrics.NewEGovFetcher(fetcher, m)
-	upstreamLimiter := ratelimit.NewFallbackLimiter(sharedLimiter, ratelimit.NewMemoryLimiter(), cfg.ExpectedInstances, logger)
+	upstreamLimiter := ratelimit.NewFallbackLimiter(sharedLimiter, ratelimit.NewMemoryLimiter(ratelimit.DefaultMemoryCapacity), cfg.ExpectedInstances, logger)
 	fetcher = ratelimit.NewFetcher(fetcher, upstreamLimiter, cfg.EGovRateLimit, egovMaxWait, m.ObserveEGovRateLimited)
 	fetcher = egov.NewRetryFetcher(fetcher, egovMaxRetries, egovBackoff)
 	fetcher, err = cache.NewFetcher(fetcher, store, cache.DefaultTTLs(), logger, m.ObserveCache)
@@ -103,7 +103,7 @@ func run() error {
 	}
 
 	repo := egov.NewRepository(egov.NewClient(fetcher))
-	clientLimiter := ratelimit.NewFallbackLimiter(sharedLimiter, ratelimit.NewMemoryLimiter(), 1, logger)
+	clientLimiter := ratelimit.NewFallbackLimiter(sharedLimiter, ratelimit.NewMemoryLimiter(ratelimit.DefaultMemoryCapacity), 1, logger)
 	opts := &web.Options{
 		Name:           serverName,
 		Version:        ver,
