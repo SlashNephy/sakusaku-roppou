@@ -13,7 +13,11 @@ type Law struct {
 	Title         string `json:"title"                     jsonschema:"法令の題名"`
 	LawType       string `json:"law_type"                  jsonschema:"法令の種別 (Constitution、Act、CabinetOrder など)"`
 	LawRevisionID string `json:"law_revision_id"           jsonschema:"法令履歴 ID。版を固定して本文を取得するときに使う"`
-	Asof          string `json:"asof,omitempty"            jsonschema:"指定した時点 (YYYY-MM-DD)。指定しなければ空"`
+	Asof          string `json:"asof,omitempty"            jsonschema:"取得に使った時点 (YYYY-MM-DD)。asof を指定しなかったとき、または law_revision_id で取得したときは省く"`
+	// RevisionStatus と RepealStatus は、返した版が現行の法令かを示す。未来の asof や過去の版を指定したときに、
+	// 未施行や過去の版であることを利用者に伝えるために使う。
+	RevisionStatus string `json:"revision_status" jsonschema:"版の状態。CurrentEnforced (現在施行されている版)、UnEnforced (未施行の版)、PreviousEnforced (過去の版) など"`
+	RepealStatus   string `json:"repeal_status"   jsonschema:"廃止の状態。None は廃止されていない"`
 }
 
 // Attribution は出典と加工の旨である (設計書 3.1 節)。
@@ -48,7 +52,6 @@ type LawSummary struct {
 
 	TitleKana        string `json:"title_kana"        jsonschema:"題名の読み"`
 	PromulgationDate string `json:"promulgation_date" jsonschema:"公布日"`
-	RepealStatus     string `json:"repeal_status"     jsonschema:"廃止の状態 (None は廃止されていない)"`
 }
 
 // SearchLawsOutput は search_laws の出力である。
@@ -123,6 +126,7 @@ type GetArticleInput struct {
 	Article   string `json:"article"             jsonschema:"条番号 (709、709条、第七百九条、398条の2 など)"`
 	Paragraph int    `json:"paragraph,omitempty" jsonschema:"項番号"`
 	Item      int    `json:"item,omitempty"      jsonschema:"号番号 (paragraph と一緒に指定する)"`
+	ItemNum   string `json:"item_num,omitempty"  jsonschema:"号番号を文字列で指定する。「8の2」のような枝番号のある号に使う。item とは一緒に指定しない"`
 	Asof      string `json:"asof,omitempty"      jsonschema:"法令の時点 (YYYY-MM-DD)。2017-04-01 以降に限る。省略すると現時点。未来の日付を指定すると未施行の版を対象にする"`
 }
 

@@ -35,7 +35,7 @@ OpenAPI 定義（`https://laws.e-gov.go.jp/api/2/swagger-ui/lawapi-v2.yaml`、`i
 - 法令の時点（`asof`）は 2017-04-01 以降しか指定できない。それより前を指定すると、`/laws`、`/keyword`、`/law_data` のいずれもエラー `400044`（「法令の時点（asof）には2017-04-01以降を指定してください。」）を返す。この制約は OpenAPI 定義には書かれておらず、実際の応答で確かめた。
   - 未来の日付は受け付けられ、その時点で施行されている予定の版（未施行の版）が返る。
   - 法令の改正履歴は 2017-04-01 時点で施行されていた版までさかのぼれる。民法では最も古い履歴が `129AC0000000089_20161013_428AC1000000027`（2016-10-13 施行）である。
-- 民法全文の JSON（`json_format=light`）は約 1.4 MB ある。
+- 民法全文の JSON は `json_format=light` で約 1.4 MB、6 章の整形に使う `json_format=full` で改正附則を含めると 1,618,343 バイトある。
 - 本文の JSON 出力とキーワード検索の JSON 出力は、仕様上「試行版」とされている。形式が変わるおそれがあるため、整形処理は e-Gov の応答形式に依存する部分を 1 か所に閉じ込める。
 - 応答ヘッダーは `cache-control: no-store` であり、レート制限を示すヘッダーはない。
 
@@ -91,19 +91,20 @@ flowchart LR
 
 ```typescript
 // 法令の時点。YYYY-MM-DD 形式で、2017-04-01 以降に限る（3 章）。
-// 省略すると現時点の法令を対象にする。未来の日付を指定すると、未施行の版を対象にする。
+// 省略すると、今日（日本時間）の日付を指定したものとして扱う。未来の日付を指定すると、未施行の版を対象にする。
 type Asof = string;
 
 // 法令の指定。次の 3 種類を受け付ける（e-Gov API のパス引数と同じ）。
 //   law_id:          "129AC0000000089"
 //   法令番号:         "明治二十九年法律第八十九号"
 //   law_revision_id: "129AC0000000089_20260624_508AC0000000045"（版を固定するときに使う）
-// get_article だけは、法令の題名（"民法"）も受け付ける。
+// get_article はこの 3 種類に加えて、法令の題名（"民法"）も受け付ける。
 type LawRef = string;
 ```
 
 - `asof` の形式と下限は、e-Gov を呼ぶ前にサーバーで検査し、違反していればツールエラーを返す。e-Gov への無駄な要求を省くためである。
-- `law` に `law_revision_id` を指定したときは、`asof` を無視する（e-Gov API の仕様）。
+- `law` に `law_revision_id` を指定したときは、`asof` を無視する（e-Gov API の仕様）。出力の `law.asof` にも示さない。
+- `asof` を省いたときは今日の日付を明示して e-Gov に渡す。e-Gov の応答をキャッシュするとき（7.1 節）、キャッシュのキーに日付を含めるためである。日付を含めないと、改正法の施行日を過ぎても、最大で TTL の間、旧版を「現時点の法令」として返してしまう。
 
 ### 5.2 共通の出力
 
@@ -117,7 +118,9 @@ interface Law {
   title: string;           // "民法"
   law_type: string;        // "Act"（Constitution、Act、CabinetOrder など）
   law_revision_id: string; // 返した本文の版。get_law_text の law に渡すと、この版を取得できる
-  asof?: string;           // 入力で asof を指定したときだけ、その値
+  asof?: string;           // 取得に使った時点。asof を指定しなかったとき、または law_revision_id で取得したときは省く
+  revision_status: string; // 版の状態。"CurrentEnforced"（現在施行されている版）、"UnEnforced"（未施行の版）、"PreviousEnforced"（過去の版）など
+  repeal_status: string;   // 廃止の状態。"None" は廃止されていない
 }
 
 // 出典と加工の旨。3.1 節の利用規約に沿って、すべての出力に付ける。
@@ -141,16 +144,24 @@ interface Page {
 - `content` には何も設定しない。出力を JSON にした文字列は SDK が `TextContent` に入れる。MCP の仕様が勧める形であり、`structuredContent` を読まないクライアントも同じ情報を受け取れる。
 - フィールドは足すだけにし、名前の変更や削除はしない。変更が必要になったときは、新しいフィールドを足して古いフィールドを残す。
 - 本文や抜粋のように LLM が読む文章は、Markdown の文字列として 1 つのフィールドに入れる。
+- 未来の `asof` や過去の `law_revision_id` を指定すると、現行の版でない本文が返る。その場合も黙って返さず、`law.revision_status` と `law.repeal_status` で現行の版でないことを示す。
 - 流量制限の超過、e-Gov の障害、入力の誤りのように処理そのものが失敗した場合は、`isError` を立てたツールエラーとして、理由を文章で返す。法令が一意に定まらない場合や条がない場合は失敗として扱わず、`status` などのフィールドで表す。
 
 #### 本文の分割
 
-- 本文のフィールド（`text`）の上限は初期値を 60,000 文字とし、設定で変更できる。本文が上限を超える場合は、分割して返す。
+- 本文のフィールド（`text`）の上限は初期値を 60,000 文字とし、設定（`MAX_OUTPUT_CHARS`）で変更できる。本文が上限を超える場合は、分割して返す。
+  - 上限の対象は `text` だけである。ほかの出力は件数で大きさを抑える。`search_laws`、`search_law_text`、`list_revisions` の `limit` は最大 100 件とする。`get_law_toc` は件数を制限しないが、項目の数は法令の構成で決まり、附則を含めても数百件にとどまる。
+  - 同じ JSON が `structuredContent` と `TextContent` の両方に載るので、応答の大きさは出力の約 2 倍になる。
 - 分割は条・項・号・表の行の切れ目で行う。文の途中では切らない。1 つの文だけで上限を超える場合に限り、その文の途中で切る。
 - 分割した応答では `page` に位置と `next_cursor` を入れる。あわせて `hint` フィールドに、続きは `cursor` を渡して取得すること、`get_law_toc` で範囲を絞れることを書く。
-- `cursor` は、`law_revision_id`、`elm`、分割に使った文字数の上限、分割の位置を符号化した文字列とする。サーバーは状態を持たないので、`cursor` だけで続きを特定できるようにする。`law_revision_id` で対象の法令履歴を固定するので、途中で法令が改正されても、同じ法令履歴の続きが返る。
-- 文字数の上限が変わると分割の位置がずれるので、`cursor` を発行したときと上限が違えば、`cursor` を受け付けずにエラーを返す。インスタンスごとに上限が違う場合や、デプロイで上限を変えた場合に起きる。
-- 2 回目以降の取得ではキャッシュ済みの本文を使う（7.1 節）。
+- `cursor` は次の値を符号化した文字列とする。サーバーは状態を持たないので、`cursor` だけで続きを特定できるようにする。
+  - 利用者が指定した法令（`law`）と時点（`asof`）、最初の取得で e-Gov に渡した時点
+  - 返した版の `law_revision_id`
+  - `elm` と `include_amendment_suppl_provision`
+  - 分割に使った文字数の上限と、整形の規則の版
+  - 分割の位置
+- 続きは最初の取得と同じ法令の指定と時点で取得する。キャッシュのキーが最初の取得と同じになり、キャッシュに当たる。取得した版が `cursor` の `law_revision_id` と違えば（取得の間に法令が改正された）、`law_revision_id` で版を固定して取得し直す。途中で法令が改正されても、同じ版の続きが返る。
+- 文字数の上限か整形の規則が変わると分割の位置がずれるので、`cursor` を発行したときと上限か整形の規則の版が違えば、`cursor` を受け付けずにエラーを返す。インスタンスごとに上限が違う場合や、整形を変えたデプロイの途中で起きる。整形の規則の版は、整形の結果が変わる変更をしたときに上げる。
 
 ### 5.3 `search_laws`
 
@@ -163,7 +174,7 @@ interface SearchLawsInput {
   law_type?: string[];        // 種別（Constitution、Act、CabinetOrder、ImperialOrder、MinisterialOrdinance、Rule、Misc）
   include_repealed?: boolean; // 廃止された法令も含めるか。既定は false
   asof?: Asof;
-  limit?: number;             // 既定は 20、最大は 100
+  limit?: number;             // 既定は 20、最大は 100、最大は 100
   offset?: number;
 }
 // title、law_num、law_type のうち、少なくとも 1 つを指定する。
@@ -178,7 +189,6 @@ interface SearchLawsOutput {
 interface LawSummary extends Law {
   title_kana: string;         // "みんぽう"
   promulgation_date: string;  // 公布日 "1896-04-27"
-  repeal_status: string;      // "None" は廃止されていない
 }
 ```
 
@@ -200,7 +210,7 @@ interface SearchLawTextInput {
 
 interface SearchLawTextOutput {
   hits: LawTextHit[];
-  total_count: number;        // 一致した法令の数
+  total_count: number;        // e-Gov の total_count。単位（法令の数か一致箇所の数か）は OpenAPI 定義から読み取れず、確かめていない
   next_offset?: number;
   attribution: Attribution;
 }
@@ -308,10 +318,11 @@ interface GetLawTextOutput {
 
 ```typescript
 interface GetArticleInput {
-  law: LawRef | string;       // law_id、法令番号、または法令の題名（"民法"）
+  law: LawRef | string;       // law_id、法令番号、law_revision_id、または法令の題名（"民法"）
   article: string;            // "709"、"709条"、"第七百九条"、"398条の2"、"398の2" など
   paragraph?: number;         // 項番号
   item?: number;              // 号番号。paragraph と一緒に指定する
+  item_num?: string;          // 号番号を文字列で指定する。"8の2"、"八号の二" のような枝番号のある号に使う。item とは一緒に指定しない
   asof?: Asof;
 }
 
@@ -340,17 +351,19 @@ interface GetArticleOutput {
 
 処理の流れは次のとおりである。
 
-1. `law` が `law_id` または法令番号の形式であれば、そのまま使う。
+1. `law` が `law_id`、法令番号、`law_revision_id` の形式であれば、そのまま使う。
 2. そうでなければ題名として `/laws` を `law_title` で検索し、法令を一意に定める。
    - 現行の法令（`repeal_status=None`）のうち、題名が完全に一致するものが 1 件あれば、それを採る。
    - 完全に一致するものがなく、部分一致の結果がちょうど 1 件であれば、それを採る。
    - それ以外の場合は本文を取得せず、`ambiguous` を返す。
    - 利用者が指定した法令と異なる法令の条文を、黙って返してはならない。たとえば「民法」の指定を「民法施行法」に解決してはならない。一意に定まらないときは、必ず候補を返して選ばせる。
+   - 検索は最大 100 件を取得する。部分一致が 100 件を超えて完全一致を見落としても、候補を返すだけで、別の法令は選ばない。
 3. `article` を、半角数字と枝番号の列（例: `398_2`）に正規化する。漢数字は算用数字に変換する。
 4. `elm` を組み立てて `/law_data` を呼ぶ。
-   - 組み立て例: `MainProvision-Article_398_2`。`paragraph` と `item` があれば、`-Paragraph_1-Item_2` のように続ける。
+   - 組み立て例: `MainProvision-Article_398_2`。`paragraph` と `item` があれば、`-Paragraph_1-Item_2` のように続ける。`item_num` の "8の2" は `-Item_8_2` になる（所得税法 2 条 1 項 8 号の 2 で、e-Gov が受け付けることを確かめた）。
    - 対象は本則（`MainProvision`）だけとする。附則の条文は `get_law_toc` で `elm` を確かめたうえで `get_law_text` を使って取得する。
 5. 条文が上限を超える場合は、5.2 節のとおり分割する。続きは `get_law_text` に `cursor` を渡して取得する。
+6. 条がない（`not_found`）ときは、e-Gov の応答に法令の情報がないので、同じ時点の法令の情報を `/laws`（`law_revision_id` を指定したときは `/law_revisions`）で取り直して `law` に入れる。取り直せなかったときも、`law.law_id` には指定された法令を入れる。
 
 ### 5.8 `list_revisions`
 
@@ -359,7 +372,7 @@ interface GetArticleOutput {
 ```typescript
 interface ListRevisionsInput {
   law: LawRef;                // law_id または法令番号
-  limit?: number;             // 既定は 20
+  limit?: number;             // 既定は 20、最大は 100
 }
 
 interface ListRevisionsOutput {
@@ -393,7 +406,8 @@ e-Gov の本文 JSON（`json_format=full`）を Markdown に変換する。`full
 - 項は項番号（第 1 項は表示しない慣行に合わせて省略する）に続けて本文を書く。
   - 古い法令は原文に項番号がなく、e-Gov の `ParagraphNum` が空になる（日本国憲法、労働基準法など）。この場合は第 2 項以降に `Num` 属性から `〔２〕` の形で番号を補う。括弧で、原文にない番号であることを示す。
 - 号・号の細分（イ、ロ、ハ、(1)…）は、字下げした箇条書きにする。
-- ルビは `漢字（よみ）` の形にする。
+- ルビの読みは出力しない。括弧などで読みを添えると、法令の原文に多い括弧書きと見分けられなくなるためである。
+- 原文の文字は Markdown の記号（`*`、`_`、`#` など）を含めてエスケープしない。法令の本文にこれらの記号が出てくることはまれで、エスケープの `\` を足すと原文にない文字が増えるためである。表のセルの中の `|` だけは、表が崩れるのでエスケープする。
 - 表（`TableStruct`）は、Markdown の表に変換する。セルの結合など表しきれない構造は、各セルの文字列を順に並べて保つ。
 - 図（`Fig`）など本文に含まれないものは、`［図］` のような占位文字列で示す。
 - 文言の追加、省略、言い換えはしない。整形で失われる情報は構造の表現（字下げや改行）に限る。
@@ -413,10 +427,13 @@ e-Gov への問い合わせ結果を Valkey にキャッシュする。
 | `law_revision_id` を指定した `/law_data`（内容が変わらない） | 7 日 |
 | それ以外の `/law_data` | 24 時間 |
 | `/laws`、`/keyword`、`/law_revisions` | 1 時間 |
-| e-Gov が 4xx を返した結果 | 10 分 |
+| e-Gov が 4xx を返した結果（408 と 429 を除く） | 10 分 |
 
 - キーは `sakusaku:v1:` に、エンドポイントと、正規化した引数のハッシュを続けたものとする。
-- 値は e-Gov の応答本文を zstd で圧縮して保存する。
+- 値は e-Gov の応答本文と取得日時、または 4xx のエラー（ステータス、エラーコード、メッセージ）を zstd で圧縮して保存する。取得日時はキャッシュから返すときも出典の `retrieved_at` に元の取得日時を示すために保存する。
+- 408 と 429 は時間を置けば通りうるのでキャッシュしない。e-Gov がこれらを返すかは確かめていない（OpenAPI 定義に 429 はない）。
+- `law_revision_id` を指定した本文の内容は変わらないものとして、7 日保存する。e-Gov が同じ版のデータを訂正することがあるかは確かめていない。
+- `asof` を省いたときも今日の日付を e-Gov に渡すので（5.1 節）、キャッシュのキーには日付が入る。日付が変わればキーも変わり、施行日をまたいで旧版を返さない。
 - インスタンス内では `singleflight` を使い、同じキーへの同時の問い合わせを 1 回にまとめる。
 - Valkey に接続できないときは、キャッシュを使わずに処理を続ける。この状態をログとメトリクスに出す。
 - Valkey への 1 回の操作は 500 ミリ秒で打ち切る。打ち切らないと、Valkey が止まったときに呼び出しが返らなくなる（PoC で確認した）。
@@ -466,7 +483,7 @@ e-Gov への問い合わせ結果を Valkey にキャッシュする。
 | `EXPECTED_INSTANCES` | `2` | Valkey に接続できないときに、e-Gov 全体の上限を割り振るインスタンス数 |
 | `CLIENT_RATE_LIMIT` | `60` | クライアント IP ごとの上限（回/分） |
 | `TRUSTED_PROXIES` | （空） | `X-Forwarded-For` を信頼するプロキシの CIDR（カンマ区切り） |
-| `MAX_OUTPUT_CHARS` | `60000` | ツール出力の文字数の上限 |
+| `MAX_OUTPUT_CHARS` | `60000` | 本文（`text`）の 1 回の出力の文字数の上限（5.2 節） |
 | `LOG_LEVEL` | `info` | ログの出力レベル |
 
 ## 9. 可観測性

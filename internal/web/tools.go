@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/SlashNephy/sakusaku-roppou/internal/domain"
+	"github.com/SlashNephy/sakusaku-roppou/internal/domain/lawdoc"
 	"github.com/SlashNephy/sakusaku-roppou/internal/domain/usecase"
 )
 
@@ -61,12 +62,14 @@ func toLaw(l *domain.Law, asof string) *Law {
 	}
 
 	return &Law{
-		LawID:         l.ID,
-		LawNum:        l.Num,
-		Title:         l.Title,
-		LawType:       l.Type,
-		LawRevisionID: l.RevisionID,
-		Asof:          asof,
+		LawID:          l.ID,
+		LawNum:         l.Num,
+		Title:          l.Title,
+		LawType:        l.Type,
+		LawRevisionID:  l.RevisionID,
+		Asof:           asof,
+		RevisionStatus: l.RevisionStatus,
+		RepealStatus:   l.RepealStatus,
 	}
 }
 
@@ -95,7 +98,6 @@ func (h *handlers) searchLaws(ctx context.Context, in *SearchLawsInput) (*Search
 			Law:              *toLaw(&l.Law, in.Asof),
 			TitleKana:        l.TitleKana,
 			PromulgationDate: l.PromulgationDate,
-			RepealStatus:     l.RepealStatus,
 		})
 	}
 
@@ -143,49 +145,52 @@ func (h *handlers) getLawTOC(ctx context.Context, in *GetLawTOCInput) (*GetLawTO
 	}
 
 	return &GetLawTOCOutput{
-		Law:         toLaw(res.Law, in.Asof),
+		Law:         toLaw(res.Law, res.Asof),
 		TOC:         res.TOC,
 		Attribution: attribution(res.Law.ID, res.FetchedAt),
 	}, nil
 }
 
 func (h *handlers) getLawText(ctx context.Context, in *GetLawTextInput) (*GetLawTextOutput, error) {
-	c := &cursor{Elm: in.Elm, IncludeSuppl: in.IncludeAmendmentSupplProvision}
-	law, asof := in.Law, in.Asof
+	params := &usecase.TextParams{
+		Law:                            in.Law,
+		Elm:                            in.Elm,
+		Asof:                           in.Asof,
+		IncludeAmendmentSupplProvision: in.IncludeAmendmentSupplProvision,
+	}
 	if in.Cursor != "" {
-		decoded, err := decodeCursor(in.Cursor)
+		c, err := decodeCursor(in.Cursor)
 		if err != nil {
 			return nil, err
 		}
-		if decoded.Limit != h.service.MaxChars() {
-			return nil, fmt.Errorf("%w: the page size has changed since the cursor was issued. Call get_law_text again without cursor", ErrInvalidCursor)
+		if c.Limit != h.service.MaxChars() || c.FormatVersion != lawdoc.FormatVersion {
+			return nil, fmt.Errorf("%w: the page size or text format has changed since the cursor was issued. Call get_law_text again without cursor", ErrInvalidCursor)
 		}
-		c = decoded
-		// cursor は法令履歴 ID で版を固定しているので、asof は使わない。
-		law, asof = c.LawRevisionID, ""
+		params = &usecase.TextParams{
+			Law:                            c.Law,
+			Elm:                            c.Elm,
+			Asof:                           c.Asof,
+			FetchAsof:                      c.FetchAsof,
+			PinRevisionID:                  c.LawRevisionID,
+			IncludeAmendmentSupplProvision: c.IncludeSuppl,
+			Part:                           c.Part,
+		}
 	}
-	if law == "" {
+	if params.Law == "" {
 		return nil, errors.New("law or cursor is required")
 	}
 
-	res, err := h.service.GetLawText(ctx, &usecase.TextParams{
-		Law:                            law,
-		Elm:                            c.Elm,
-		Asof:                           asof,
-		IncludeAmendmentSupplProvision: c.IncludeSuppl,
-		Part:                           c.Part,
-	})
+	res, err := h.service.GetLawText(ctx, params)
 	if errors.Is(err, usecase.ErrPartOutOfRange) {
 		return nil, ErrInvalidCursor
 	}
 	if err != nil {
 		return nil, err
 	}
-	c.LawRevisionID = res.Law.RevisionID
-	page, hint := h.page(res, c)
+	page, hint := h.page(res, params.Law, params.IncludeAmendmentSupplProvision)
 
 	return &GetLawTextOutput{
-		Law:         toLaw(res.Law, asof),
+		Law:         toLaw(res.Law, res.Asof),
 		Elm:         res.Elm,
 		Text:        res.Text,
 		Page:        page,
@@ -195,16 +200,23 @@ func (h *handlers) getLawText(ctx context.Context, in *GetLawTextInput) (*GetLaw
 }
 
 // page は分割の位置と、続きがあれば続きの cursor と案内を作る。
-func (h *handlers) page(res *usecase.TextResult, c *cursor) (*Page, string) {
+func (h *handlers) page(res *usecase.TextResult, law string, includeSuppl bool) (*Page, string) {
 	page := &Page{Part: res.Part + 1, TotalParts: res.TotalParts}
 	if !res.HasNext() {
 		return page, ""
 	}
 
-	next := *c
-	next.Part = res.Part + 1
-	next.Limit = h.service.MaxChars()
-	page.NextCursor = encodeCursor(&next)
+	page.NextCursor = encodeCursor(&cursor{
+		Law:           law,
+		Asof:          res.Asof,
+		FetchAsof:     res.FetchAsof,
+		LawRevisionID: res.Law.RevisionID,
+		Elm:           res.Elm,
+		IncludeSuppl:  includeSuppl,
+		Limit:         h.service.MaxChars(),
+		FormatVersion: lawdoc.FormatVersion,
+		Part:          res.Part + 1,
+	})
 	hint := fmt.Sprintf(
 		"本文が長いため %d 分割しています。これは %d 番目です。続きは get_law_text に cursor として page.next_cursor を渡して取得してください。get_law_toc で目次を見て elm で範囲を絞ることもできます。",
 		res.TotalParts, res.Part+1,
@@ -219,6 +231,7 @@ func (h *handlers) getArticle(ctx context.Context, in *GetArticleInput) (*GetArt
 		Article:   in.Article,
 		Paragraph: in.Paragraph,
 		Item:      in.Item,
+		ItemNum:   in.ItemNum,
 		Asof:      in.Asof,
 	})
 	if err != nil {
@@ -231,7 +244,7 @@ func (h *handlers) getArticle(ctx context.Context, in *GetArticleInput) (*GetArt
 	}
 	out := &GetArticleOutput{
 		Status:      string(res.Status),
-		Law:         toLaw(res.Law, in.Asof),
+		Law:         toLaw(res.Law, res.Asof),
 		Elm:         res.Elm,
 		Attribution: attribution(lawID, res.FetchedAt),
 	}
@@ -240,7 +253,8 @@ func (h *handlers) getArticle(ctx context.Context, in *GetArticleInput) (*GetArt
 	}
 	if res.Text != nil {
 		out.Text = res.Text.Text
-		out.Page, out.Hint = h.page(res.Text, &cursor{LawRevisionID: res.Law.RevisionID, Elm: res.Elm})
+		// 続きは get_law_text で取得するので、題名ではなく解決した法令の law_id を cursor に入れる。
+		out.Page, out.Hint = h.page(res.Text, res.Law.ID, false)
 	}
 	if res.Status == usecase.ArticleAmbiguous {
 		out.Hint = ambiguousHint

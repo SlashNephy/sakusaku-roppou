@@ -4,6 +4,7 @@ package domain
 
 import (
 	"errors"
+	"regexp"
 	"time"
 
 	"github.com/SlashNephy/sakusaku-roppou/internal/domain/lawdoc"
@@ -16,6 +17,18 @@ type Law struct {
 	Title      string // 題名
 	Type       string // 種別 (Constitution、Act、CabinetOrder など)
 	RevisionID string // 法令履歴 ID。版を表す
+	// RevisionStatus は版の状態である (CurrentEnforced は現在施行されている版、UnEnforced は未施行の版、
+	// PreviousEnforced は過去の版)。未来の asof や過去の版を指定したとき、現行の版でないことを示す。
+	RevisionStatus string
+	RepealStatus   string // 廃止の状態。None は廃止されていない
+}
+
+// revisionIDPattern は法令履歴 ID (例: 129AC0000000089_20260624_508AC0000000045) の形である。
+var revisionIDPattern = regexp.MustCompile(`^[0-9A-Za-z]+_\d{8}_[0-9A-Za-z]+$`)
+
+// IsRevisionID は s が法令履歴 ID の形かを返す。法令履歴 ID で取得するときは、版が決まるので asof を使わない。
+func IsRevisionID(s string) bool {
+	return revisionIDPattern.MatchString(s)
 }
 
 // LawSummary は法令の検索結果の 1 件である。
@@ -24,7 +37,6 @@ type LawSummary struct {
 
 	TitleKana        string
 	PromulgationDate string
-	RepealStatus     string // None は廃止されていない
 }
 
 // Revision は改正履歴の 1 件である。
@@ -59,6 +71,7 @@ type Fetched struct {
 
 // SearchLawsQuery は法令の検索条件である。
 type SearchLawsQuery struct {
+	LawID           string
 	Title           string
 	LawNum          string
 	LawTypes        []string

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -40,12 +41,16 @@ func summary(id, title string) *domain.LawSummary {
 	return &domain.LawSummary{ID: id, Title: title}
 }
 
+// today はテストで固定する今日の日付である。日本時間の 2026-12-01 09:00 にあたる。
+const today = "2026-12-01"
+
 func newService(t *testing.T, maxChars int) (*usecase.Service, *mock.MockLawRepository) {
 	t.Helper()
 
 	repo := mock.NewMockLawRepository(gomock.NewController(t))
+	now := func() time.Time { return time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC) }
 
-	return usecase.NewService(repo, maxChars), repo
+	return usecase.NewService(repo, maxChars, usecase.WithNow(now)), repo
 }
 
 func TestService_GetArticle_ResolveTitle(t *testing.T) {
@@ -101,7 +106,7 @@ func TestService_GetArticle_ResolveTitle(t *testing.T) {
 					return &domain.SearchLawsResult{Laws: tt.laws}, nil
 				})
 			if tt.wantLawID != "" {
-				repo.EXPECT().GetDocument(gomock.Any(), &domain.DocumentQuery{Law: tt.wantLawID, Elm: "MainProvision-Article_709"}).
+				repo.EXPECT().GetDocument(gomock.Any(), &domain.DocumentQuery{Law: tt.wantLawID, Elm: "MainProvision-Article_709", Asof: today}).
 					Return(document(t, "civil_article_709", civilLaw()), nil)
 			}
 
@@ -125,7 +130,7 @@ func TestService_GetArticle(t *testing.T) {
 		t.Parallel()
 
 		s, repo := newService(t, 60000)
-		repo.EXPECT().GetDocument(gomock.Any(), &domain.DocumentQuery{Law: civilLawID, Elm: "MainProvision-Article_398_2-Paragraph_2-Item_1"}).
+		repo.EXPECT().GetDocument(gomock.Any(), &domain.DocumentQuery{Law: civilLawID, Elm: "MainProvision-Article_398_2-Paragraph_2-Item_1", Asof: today}).
 			Return(document(t, "civil_article_13_items", civilLaw()), nil)
 
 		res, err := s.GetArticle(context.Background(), &usecase.ArticleParams{Law: civilLawID, Article: "398条の2", Paragraph: 2, Item: 1})
@@ -138,12 +143,51 @@ func TestService_GetArticle(t *testing.T) {
 
 		s, repo := newService(t, 60000)
 		repo.EXPECT().GetDocument(gomock.Any(), gomock.Any()).Return(nil, domain.ErrElementNotFound)
-		repo.EXPECT().ListRevisions(gomock.Any(), civilLawID).Return(&domain.RevisionsResult{Law: civilLaw()}, nil)
+		// 指定した時点の法令の情報を取り直す。
+		repo.EXPECT().SearchLaws(gomock.Any(), &domain.SearchLawsQuery{LawID: civilLawID, Asof: "2020-01-01", IncludeRepealed: true, Limit: 100}).
+			Return(&domain.SearchLawsResult{Laws: []*domain.LawSummary{{Law: *civilLaw()}}}, nil)
 
-		res, err := s.GetArticle(context.Background(), &usecase.ArticleParams{Law: civilLawID, Article: "9999"})
+		res, err := s.GetArticle(context.Background(), &usecase.ArticleParams{Law: civilLawID, Article: "9999", Asof: "2020-01-01"})
 		require.NoError(t, err)
 		assert.Equal(t, usecase.ArticleNotFound, res.Status)
 		assert.Equal(t, civilLaw(), res.Law)
+		assert.Equal(t, "2020-01-01", res.Asof)
+	})
+
+	t.Run("法令の情報を取り直せなくても、法令の指定は返す", func(t *testing.T) {
+		t.Parallel()
+
+		s, repo := newService(t, 60000)
+		repo.EXPECT().GetDocument(gomock.Any(), gomock.Any()).Return(nil, domain.ErrElementNotFound)
+		repo.EXPECT().SearchLaws(gomock.Any(), gomock.Any()).Return(nil, domain.ErrUnavailable)
+
+		res, err := s.GetArticle(context.Background(), &usecase.ArticleParams{Law: civilLawID, Article: "9999"})
+		require.NoError(t, err)
+		assert.Equal(t, civilLawID, res.Law.ID)
+	})
+
+	t.Run("号の枝番号を item_num で指定できる", func(t *testing.T) {
+		t.Parallel()
+
+		s, repo := newService(t, 60000)
+		repo.EXPECT().GetDocument(gomock.Any(), &domain.DocumentQuery{Law: "340AC0000000033", Elm: "MainProvision-Article_2-Paragraph_1-Item_8_2", Asof: today}).
+			Return(document(t, "civil_article_13_items", civilLaw()), nil)
+
+		_, err := s.GetArticle(context.Background(), &usecase.ArticleParams{Law: "340AC0000000033", Article: "2", Paragraph: 1, ItemNum: "8号の2"})
+		require.NoError(t, err)
+	})
+
+	t.Run("法令履歴 ID なら題名で探さず、時点を渡さず、結果にも時点を示さない", func(t *testing.T) {
+		t.Parallel()
+
+		s, repo := newService(t, 60000)
+		revision := civilLawID + "_20161013_428AC1000000027"
+		repo.EXPECT().GetDocument(gomock.Any(), &domain.DocumentQuery{Law: revision, Elm: "MainProvision-Article_709"}).
+			Return(document(t, "civil_article_709", civilLaw()), nil)
+
+		res, err := s.GetArticle(context.Background(), &usecase.ArticleParams{Law: revision, Article: "709", Asof: "2026-01-01"})
+		require.NoError(t, err)
+		assert.Empty(t, res.Asof, "法令履歴 ID で取得したときは asof を使わないので、示さない")
 	})
 }
 
@@ -158,6 +202,8 @@ func TestService_ValidateInput(t *testing.T) {
 		{name: "asof の形式が違う", params: &usecase.ArticleParams{Law: civilLawID, Article: "709", Asof: "2017/04/01"}},
 		{name: "条番号として読めない", params: &usecase.ArticleParams{Law: civilLawID, Article: "総則"}},
 		{name: "号だけを指定した", params: &usecase.ArticleParams{Law: civilLawID, Article: "709", Item: 1}},
+		{name: "item と item_num を両方指定した", params: &usecase.ArticleParams{Law: civilLawID, Article: "709", Paragraph: 1, Item: 1, ItemNum: "1"}},
+		{name: "item_num として読めない", params: &usecase.ArticleParams{Law: civilLawID, Article: "709", Paragraph: 1, ItemNum: "イ"}},
 	}
 
 	for _, tt := range tests {
@@ -199,7 +245,7 @@ func TestService_GetLawTOC(t *testing.T) {
 
 			s, repo := newService(t, 60000)
 			// 附則の elm の順番が get_law_text と一致するよう、改正附則を省かずに取得する。
-			repo.EXPECT().GetDocument(gomock.Any(), &domain.DocumentQuery{Law: civilLawID}).
+			repo.EXPECT().GetDocument(gomock.Any(), &domain.DocumentQuery{Law: civilLawID, Asof: today}).
 				Return(&domain.Document{Law: civilLaw(), Root: law.Root}, nil)
 
 			res, err := s.GetLawTOC(context.Background(), &usecase.TOCParams{
@@ -226,8 +272,8 @@ func TestService_GetLawText(t *testing.T) {
 
 		s, repo := newService(t, 60000)
 		constitution := document(t, "constitution", civilLaw())
-		repo.EXPECT().GetDocument(gomock.Any(), &domain.DocumentQuery{Law: civilLawID, OmitAmendmentSupplProvision: true}).Return(constitution, nil)
-		repo.EXPECT().GetDocument(gomock.Any(), &domain.DocumentQuery{Law: civilLawID, Elm: "SupplProvision[1]"}).Return(constitution, nil)
+		repo.EXPECT().GetDocument(gomock.Any(), &domain.DocumentQuery{Law: civilLawID, Asof: today, OmitAmendmentSupplProvision: true}).Return(constitution, nil)
+		repo.EXPECT().GetDocument(gomock.Any(), &domain.DocumentQuery{Law: civilLawID, Elm: "SupplProvision[1]", Asof: today}).Return(constitution, nil)
 
 		_, err := s.GetLawText(context.Background(), &usecase.TextParams{Law: civilLawID})
 		require.NoError(t, err)
@@ -253,6 +299,25 @@ func TestService_GetLawText(t *testing.T) {
 
 		_, err = s.GetLawText(context.Background(), &usecase.TextParams{Law: civilLawID, Part: first.TotalParts})
 		require.ErrorIs(t, err, usecase.ErrPartOutOfRange)
+	})
+
+	t.Run("続きは最初と同じ条件で取得し、版が変わっていれば固定した版を取得し直す", func(t *testing.T) {
+		t.Parallel()
+
+		s, repo := newService(t, 5000)
+		pinned := civilLawID + "_20260624_508AC0000000045"
+		amended := &domain.Law{ID: civilLawID, RevisionID: civilLawID + "_20261201_000000000000000"}
+		first := repo.EXPECT().GetDocument(gomock.Any(), &domain.DocumentQuery{Law: civilLawID, Asof: "2026-11-30", OmitAmendmentSupplProvision: true}).
+			Return(document(t, "constitution", amended), nil)
+		repo.EXPECT().GetDocument(gomock.Any(), &domain.DocumentQuery{Law: pinned, OmitAmendmentSupplProvision: true}).
+			Return(document(t, "constitution", civilLaw()), nil).After(first)
+
+		res, err := s.GetLawText(context.Background(), &usecase.TextParams{
+			Law: civilLawID, FetchAsof: "2026-11-30", PinRevisionID: pinned, Part: 1,
+		})
+		require.NoError(t, err)
+		assert.Equal(t, pinned, res.Law.RevisionID)
+		assert.Equal(t, "2026-11-30", res.FetchAsof)
 	})
 
 	t.Run("要素がなければ、get_law_toc を案内する入力の誤りにする", func(t *testing.T) {

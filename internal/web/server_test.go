@@ -158,6 +158,7 @@ func TestTools(t *testing.T) {
 				FetchedAt: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC),
 				Status:    usecase.ArticleFound,
 				Law:       civilLaw(),
+				Asof:      asof,
 				Elm:       "MainProvision-Article_709",
 				Heading:   &usecase.ArticleHeading{Title: "第七百九条", Caption: "（不法行為による損害賠償）"},
 				Text:      &usecase.TextResult{Law: civilLaw(), Text: "**第七百九条**", TotalParts: 1},
@@ -224,9 +225,11 @@ func TestTools(t *testing.T) {
 		s := newTestServer(t)
 		s.allowAll()
 		first := s.service.EXPECT().GetLawText(gomock.Any(), &usecase.TextParams{Law: civilLawID}).
-			Return(&usecase.TextResult{Law: civilLaw(), Text: "前半", Part: 0, TotalParts: 2}, nil)
-		// cursor は法令履歴 ID で版を固定し、2 番目の部分を求める。
-		s.service.EXPECT().GetLawText(gomock.Any(), &usecase.TextParams{Law: civilRevisionID, Part: 1}).
+			Return(&usecase.TextResult{Law: civilLaw(), FetchAsof: "2026-12-01", Text: "前半", Part: 0, TotalParts: 2}, nil)
+		// 続きは最初と同じ法令の指定と時点で取得し、法令履歴 ID で版を固定して、2 番目の部分を求める。
+		s.service.EXPECT().GetLawText(gomock.Any(), &usecase.TextParams{
+			Law: civilLawID, FetchAsof: "2026-12-01", PinRevisionID: civilRevisionID, Part: 1,
+		}).
 			Return(&usecase.TextResult{Law: civilLaw(), Text: "後半", Part: 1, TotalParts: 2}, nil).After(first)
 
 		out := new(web.GetLawTextOutput)

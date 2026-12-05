@@ -7,6 +7,10 @@ import (
 	"strings"
 )
 
+// FormatVersion は整形の規則の版である。整形の結果が変わる変更をしたら上げる。
+// 分割の位置は整形の結果で決まるので、本文の続きを指す cursor はこの版を持ち、版が違えば受け付けない。
+const FormatVersion = 2
+
 // Block は分割の最小単位である。分割は Block の切れ目で行う。
 type Block struct {
 	Text string
@@ -454,7 +458,7 @@ func joinSentences(n *Node, parts []string) string {
 	return strings.Join(parts, "")
 }
 
-// inline は文中の要素を文字列にする。ルビは「漢字（よみ）」の形にする。
+// inline は文中の要素を文字列にする。ルビは読みを省き、本文の文字だけにする。
 func inline(n *Node) string {
 	if n.IsText() {
 		return n.Text
@@ -468,19 +472,11 @@ func inline(n *Node) string {
 		}
 		switch c.Tag {
 		case "Ruby":
-			var base, reading strings.Builder
+			// ルビの読み (Rt) は出力しない。括弧などで読みを添えると、原文の括弧書きと見分けられなくなるためである。
 			for _, rc := range c.Children {
-				if rc.Tag == "Rt" {
-					reading.WriteString(inline(rc))
-				} else {
-					base.WriteString(inline(rc))
+				if rc.Tag != "Rt" {
+					b.WriteString(inline(rc))
 				}
-			}
-			b.WriteString(base.String())
-			if reading.Len() > 0 {
-				b.WriteString("（")
-				b.WriteString(reading.String())
-				b.WriteString("）")
 			}
 		case "Fig", "FigStruct":
 			b.WriteString("［図］")

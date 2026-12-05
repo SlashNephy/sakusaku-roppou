@@ -21,6 +21,7 @@ func NewClient(fetcher Fetcher) *Client {
 
 // LawsParams は /laws の検索条件である。
 type LawsParams struct {
+	LawID        string
 	LawTitle     string
 	LawNum       string
 	LawTypes     []string
@@ -33,6 +34,7 @@ type LawsParams struct {
 // Laws は法令一覧を検索する。
 func (c *Client) Laws(ctx context.Context, p *LawsParams) (*LawsResponse, error) {
 	q := url.Values{}
+	setIfNotEmpty(q, "law_id", p.LawID)
 	setIfNotEmpty(q, "law_title", p.LawTitle)
 	setIfNotEmpty(q, "law_num", p.LawNum)
 	setIfNotEmpty(q, "law_type", strings.Join(p.LawTypes, ","))

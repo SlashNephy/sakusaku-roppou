@@ -28,6 +28,7 @@ var highlightPattern = regexp.MustCompile(`<` + HighlightTag + `>(.*?)</` + High
 // SearchLaws は /laws で法令を探す。
 func (r *Repository) SearchLaws(ctx context.Context, q *domain.SearchLawsQuery) (*domain.SearchLawsResult, error) {
 	p := &LawsParams{
+		LawID:    q.LawID,
 		LawTitle: q.Title,
 		LawNum:   q.LawNum,
 		LawTypes: q.LawTypes,
@@ -59,7 +60,6 @@ func (r *Repository) SearchLaws(ctx context.Context, q *domain.SearchLawsQuery) 
 		}
 		if item.RevisionInfo != nil {
 			summary.TitleKana = item.RevisionInfo.LawTitleKana
-			summary.RepealStatus = item.RevisionInfo.RepealStatus
 		}
 		out.Laws = append(out.Laws, summary)
 	}
@@ -167,6 +167,8 @@ func toLaw(info *LawInfo, rev *RevisionInfo) *domain.Law {
 	if rev != nil {
 		l.Title = rev.LawTitle
 		l.RevisionID = rev.LawRevisionID
+		l.RevisionStatus = rev.CurrentRevisionStatus
+		l.RepealStatus = rev.RepealStatus
 		if l.Type == "" {
 			l.Type = rev.LawType
 		}

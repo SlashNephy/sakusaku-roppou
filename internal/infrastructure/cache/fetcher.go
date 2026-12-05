@@ -8,12 +8,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"regexp"
+	"net/http"
 	"time"
 
 	"github.com/klauspost/compress/zstd"
 	"golang.org/x/sync/singleflight"
 
+	"github.com/SlashNephy/sakusaku-roppou/internal/domain"
 	"github.com/SlashNephy/sakusaku-roppou/internal/infrastructure/egov"
 )
 
@@ -113,7 +114,7 @@ func (f *Fetcher) Fetch(ctx context.Context, req *egov.Request) (*egov.Response,
 		switch {
 		case err == nil:
 			f.save(ctx, key, &entry{Response: resp}, f.ttl(req))
-		case errors.As(err, &apiErr) && apiErr.IsClientError():
+		case errors.As(err, &apiErr) && cacheableClientError(apiErr):
 			f.save(ctx, key, &entry{Err: apiErr}, f.ttls.ClientError)
 		}
 
@@ -129,6 +130,13 @@ func (f *Fetcher) Fetch(ctx context.Context, req *egov.Request) (*egov.Response,
 	}
 
 	return resp, nil
+}
+
+// cacheableClientError は 4xx のうち、時間を置いても結果が変わらないものかを返す。
+// 408 (Request Timeout) と 429 (Too Many Requests) は、時間を置けば通りうるのでキャッシュしない。
+// e-Gov がこれらを返すかは確かめていないが、返したときに 10 分間固定しないようにする。
+func cacheableClientError(e *egov.APIError) bool {
+	return e.IsClientError() && e.StatusCode != http.StatusRequestTimeout && e.StatusCode != http.StatusTooManyRequests
 }
 
 func (e *entry) result() (*egov.Response, error) {
@@ -182,14 +190,11 @@ func (f *Fetcher) save(ctx context.Context, key string, e *entry, ttl time.Durat
 	}
 }
 
-// revisionIDPattern は law_revision_id (例: 129AC0000000089_20260624_508AC0000000045) の形である。
-var revisionIDPattern = regexp.MustCompile(`^[0-9A-Za-z]+_\d{8}_[0-9A-Za-z]+$`)
-
 func (f *Fetcher) ttl(req *egov.Request) time.Duration {
 	if req.Endpoint != egov.EndpointLawData {
 		return f.ttls.Search
 	}
-	if revisionIDPattern.MatchString(req.PathParam) {
+	if domain.IsRevisionID(req.PathParam) {
 		return f.ttls.LawDataRevision
 	}
 

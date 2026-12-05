@@ -84,6 +84,12 @@ func TestFetcher_Fetch(t *testing.T) {
 			wantTTL:   cache.DefaultTTLs().ClientError,
 		},
 		{
+			name:      "429 は時間を置けば通りうるので保存しない",
+			req:       &egov.Request{Endpoint: egov.EndpointLawData, PathParam: civilLawID},
+			err:       &egov.APIError{StatusCode: 429},
+			wantCalls: 2,
+		},
+		{
 			name:      "5xx は保存しない",
 			req:       &egov.Request{Endpoint: egov.EndpointLawData, PathParam: civilLawID},
 			err:       unavailable,

@@ -36,6 +36,11 @@ func Normalize(s string) (string, error) {
 	return strings.Join(nums, "_"), nil
 }
 
+// NormalizeItem は「8の2」「八号の二」「第8号の2」などの号番号を、半角数字を _ でつないだ形 (例: 8_2) に正規化する。
+func NormalizeItem(s string) (string, error) {
+	return Normalize(strings.ReplaceAll(s, "号", ""))
+}
+
 // parseNumber は算用数字か漢数字を数値にする。
 func parseNumber(s string) (int, error) {
 	if s == "" {
