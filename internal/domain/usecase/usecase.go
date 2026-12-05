@@ -296,6 +296,9 @@ type ArticleResult struct {
 
 	Status ArticleStatus
 	Law    *domain.Law // found と not_found のとき
+	// LawRef は本文の取得に使った法令の指定である (題名を指定したときは、解決した law_id)。
+	// 続きを最初と同じ条件で取得し、キャッシュに当てるために使う。
+	LawRef string
 	// Asof は取得に使った時点である。指定しなかったとき、または法令履歴 ID で取得したときは空である。
 	Asof       string
 	Elm        string          // データ源に渡した要素の指定
@@ -391,6 +394,7 @@ func (s *Service) GetArticle(ctx context.Context, p *ArticleParams) (*ArticleRes
 		Fetched: doc.Fetched,
 		Status:  ArticleFound,
 		Law:     doc.Law,
+		LawRef:  target,
 		Asof:    text.Asof,
 		Elm:     elm,
 		Heading: articleHeading(doc.Root),
@@ -461,6 +465,18 @@ func (s *Service) page(doc *domain.Document, elm string, part int) (*TextResult,
 	}, nil
 }
 
+// lawFromRef は、法令の情報を取り直せなかったときに、指定された法令の形に応じて Law の項目を埋める。
+func lawFromRef(ref string) *domain.Law {
+	switch {
+	case domain.IsRevisionID(ref):
+		return &domain.Law{ID: strings.SplitN(ref, "_", 2)[0], RevisionID: ref}
+	case lawIDPattern.MatchString(ref):
+		return &domain.Law{ID: ref}
+	default:
+		return &domain.Law{Num: ref}
+	}
+}
+
 // articleNotFound は、法令は定まったが条がないときの結果を作る。
 // 条がないときのデータ源の応答には法令の情報がないので、同じ時点の法令の情報を取り直す。
 // 取り直せなくても、少なくとも法令の指定は返す。
@@ -468,7 +484,8 @@ func (s *Service) articleNotFound(ctx context.Context, target, elm, asof, fetchA
 	out := &ArticleResult{
 		FetchedAt: s.now(),
 		Status:    ArticleNotFound,
-		Law:       &domain.Law{ID: target},
+		Law:       lawFromRef(target),
+		LawRef:    target,
 		Asof:      asof,
 		Elm:       elm,
 	}

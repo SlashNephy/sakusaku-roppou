@@ -253,8 +253,9 @@ func (h *handlers) getArticle(ctx context.Context, in *GetArticleInput) (*GetArt
 	}
 	if res.Text != nil {
 		out.Text = res.Text.Text
-		// 続きは get_law_text で取得するので、題名ではなく解決した法令の law_id を cursor に入れる。
-		out.Page, out.Hint = h.page(res.Text, res.Law.ID, false)
+		// 続きは get_law_text で取得するので、本文の取得に使った法令の指定 (題名なら解決した law_id) を cursor に入れる。
+		// 最初の取得と同じ指定にして、続きをキャッシュに当てる。
+		out.Page, out.Hint = h.page(res.Text, res.LawRef, false)
 	}
 	if res.Status == usecase.ArticleAmbiguous {
 		out.Hint = ambiguousHint

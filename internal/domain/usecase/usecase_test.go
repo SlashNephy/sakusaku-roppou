@@ -41,14 +41,15 @@ func summary(id, title string) *domain.LawSummary {
 	return &domain.LawSummary{ID: id, Title: title}
 }
 
-// today はテストで固定する今日の日付である。日本時間の 2026-12-01 09:00 にあたる。
+// today はテストで固定する今日の日付である。固定する時刻は UTC では 2026-11-30 16:00 で、
+// 日本時間では 2026-12-01 01:00 にあたる。UTC のまま日付を作ると 2026-11-30 になり、テストが失敗する。
 const today = "2026-12-01"
 
 func newService(t *testing.T, maxChars int) (*usecase.Service, *mock.MockLawRepository) {
 	t.Helper()
 
 	repo := mock.NewMockLawRepository(gomock.NewController(t))
-	now := func() time.Time { return time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC) }
+	now := func() time.Time { return time.Date(2026, 11, 30, 16, 0, 0, 0, time.UTC) }
 
 	return usecase.NewService(repo, maxChars, usecase.WithNow(now)), repo
 }
@@ -154,16 +155,28 @@ func TestService_GetArticle(t *testing.T) {
 		assert.Equal(t, "2020-01-01", res.Asof)
 	})
 
-	t.Run("法令の情報を取り直せなくても、法令の指定は返す", func(t *testing.T) {
+	t.Run("法令の情報を取り直せなくても、指定の形に応じて法令の指定を返す", func(t *testing.T) {
 		t.Parallel()
 
-		s, repo := newService(t, 60000)
-		repo.EXPECT().GetDocument(gomock.Any(), gomock.Any()).Return(nil, domain.ErrElementNotFound)
-		repo.EXPECT().SearchLaws(gomock.Any(), gomock.Any()).Return(nil, domain.ErrUnavailable)
+		revision := civilLawID + "_20161013_428AC1000000027"
+		tests := []struct {
+			law  string
+			want *domain.Law
+		}{
+			{law: civilLawID, want: &domain.Law{ID: civilLawID}},
+			{law: "明治二十九年法律第八十九号", want: &domain.Law{Num: "明治二十九年法律第八十九号"}},
+			{law: revision, want: &domain.Law{ID: civilLawID, RevisionID: revision}},
+		}
+		for _, tt := range tests {
+			s, repo := newService(t, 60000)
+			repo.EXPECT().GetDocument(gomock.Any(), gomock.Any()).Return(nil, domain.ErrElementNotFound)
+			repo.EXPECT().SearchLaws(gomock.Any(), gomock.Any()).Return(nil, domain.ErrUnavailable).AnyTimes()
+			repo.EXPECT().ListRevisions(gomock.Any(), gomock.Any()).Return(nil, domain.ErrUnavailable).AnyTimes()
 
-		res, err := s.GetArticle(context.Background(), &usecase.ArticleParams{Law: civilLawID, Article: "9999"})
-		require.NoError(t, err)
-		assert.Equal(t, civilLawID, res.Law.ID)
+			res, err := s.GetArticle(context.Background(), &usecase.ArticleParams{Law: tt.law, Article: "9999"})
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, res.Law, tt.law)
+		}
 	})
 
 	t.Run("号の枝番号を item_num で指定できる", func(t *testing.T) {

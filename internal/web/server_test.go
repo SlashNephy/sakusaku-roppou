@@ -25,6 +25,13 @@ import (
 	"github.com/SlashNephy/sakusaku-roppou/internal/web/mock"
 )
 
+// テストで繰り返し使う値。
+const (
+	elm709    = "MainProvision-Article_709"
+	fetchDate = "2026-12-01"
+	argCursor = "cursor"
+)
+
 const (
 	civilLawID      = "129AC0000000089"
 	civilRevisionID = civilLawID + "_20260624_508AC0000000045"
@@ -159,7 +166,7 @@ func TestTools(t *testing.T) {
 				Status:    usecase.ArticleFound,
 				Law:       civilLaw(),
 				Asof:      asof,
-				Elm:       "MainProvision-Article_709",
+				Elm:       elm709,
 				Heading:   &usecase.ArticleHeading{Title: "第七百九条", Caption: "（不法行為による損害賠償）"},
 				Text:      &usecase.TextResult{Law: civilLaw(), Text: "**第七百九条**", TotalParts: 1},
 			}, nil)
@@ -172,7 +179,7 @@ func TestTools(t *testing.T) {
 			Law: &web.Law{
 				LawID: civilLawID, LawNum: "明治二十九年法律第八十九号", Title: "民法", LawType: "Act", LawRevisionID: civilRevisionID, Asof: asof,
 			},
-			Elm:     "MainProvision-Article_709",
+			Elm:     elm709,
 			Article: &web.ArticleHeading{Title: "第七百九条", Caption: "（不法行為による損害賠償）"},
 			Text:    "**第七百九条**",
 			Page:    &web.Page{Part: 1, TotalParts: 1},
@@ -225,10 +232,10 @@ func TestTools(t *testing.T) {
 		s := newTestServer(t)
 		s.allowAll()
 		first := s.service.EXPECT().GetLawText(gomock.Any(), &usecase.TextParams{Law: civilLawID}).
-			Return(&usecase.TextResult{Law: civilLaw(), FetchAsof: "2026-12-01", Text: "前半", Part: 0, TotalParts: 2}, nil)
+			Return(&usecase.TextResult{Law: civilLaw(), FetchAsof: fetchDate, Text: "前半", Part: 0, TotalParts: 2}, nil)
 		// 続きは最初と同じ法令の指定と時点で取得し、法令履歴 ID で版を固定して、2 番目の部分を求める。
 		s.service.EXPECT().GetLawText(gomock.Any(), &usecase.TextParams{
-			Law: civilLawID, FetchAsof: "2026-12-01", PinRevisionID: civilRevisionID, Part: 1,
+			Law: civilLawID, FetchAsof: fetchDate, PinRevisionID: civilRevisionID, Part: 1,
 		}).
 			Return(&usecase.TextResult{Law: civilLaw(), Text: "後半", Part: 1, TotalParts: 2}, nil).After(first)
 
@@ -239,11 +246,36 @@ func TestTools(t *testing.T) {
 		assert.NotEmpty(t, out.Hint)
 
 		next := new(web.GetLawTextOutput)
-		require.Empty(t, s.call(t, "get_law_text", map[string]any{"cursor": out.Page.NextCursor}, next))
+		require.Empty(t, s.call(t, "get_law_text", map[string]any{argCursor: out.Page.NextCursor}, next))
 		assert.Equal(t, "後半", next.Text)
 		assert.Equal(t, 2, next.Page.Part)
 		assert.Empty(t, next.Page.NextCursor)
 		assert.Empty(t, next.Hint)
+	})
+
+	t.Run("get_article の続きは、本文の取得に使った法令の指定で求める", func(t *testing.T) {
+		t.Parallel()
+
+		const lawNum = "明治二十九年法律第八十九号"
+		s := newTestServer(t)
+		s.allowAll()
+		s.service.EXPECT().GetArticle(gomock.Any(), gomock.Any()).Return(&usecase.ArticleResult{
+			Status: usecase.ArticleFound,
+			Law:    civilLaw(),
+			LawRef: lawNum,
+			Elm:    elm709,
+			Text:   &usecase.TextResult{Law: civilLaw(), Elm: elm709, FetchAsof: fetchDate, Text: "前半", TotalParts: 2},
+		}, nil)
+		// 最初の取得と同じ法令の指定 (法令番号) と時点で求め、キャッシュに当てる。
+		s.service.EXPECT().GetLawText(gomock.Any(), &usecase.TextParams{
+			Law: lawNum, Elm: elm709, FetchAsof: fetchDate, PinRevisionID: civilRevisionID, Part: 1,
+		}).Return(&usecase.TextResult{Law: civilLaw(), Text: "後半", Part: 1, TotalParts: 2}, nil)
+
+		out := new(web.GetArticleOutput)
+		require.Empty(t, s.call(t, "get_article", map[string]any{argLaw: lawNum, argArticle: "709"}, out))
+		next := new(web.GetLawTextOutput)
+		require.Empty(t, s.call(t, "get_law_text", map[string]any{argCursor: out.Page.NextCursor}, next))
+		assert.Equal(t, "後半", next.Text)
 	})
 
 	t.Run("get_law_text は読めない cursor をエラーにする", func(t *testing.T) {
@@ -251,7 +283,7 @@ func TestTools(t *testing.T) {
 
 		s := newTestServer(t)
 		s.allowAll()
-		assert.Equal(t, "invalid cursor", s.call(t, "get_law_text", map[string]any{"cursor": "broken"}, nil))
+		assert.Equal(t, "invalid cursor", s.call(t, "get_law_text", map[string]any{argCursor: "broken"}, nil))
 	})
 
 	t.Run("usecase のエラーはツールエラーとして文を返す", func(t *testing.T) {
