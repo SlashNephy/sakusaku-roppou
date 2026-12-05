@@ -4,6 +4,8 @@ go = "1.27.4"
 # GitHub Actions のワークフローを検査する。actionlint は、run のシェルスクリプトを shellcheck で検査する。
 actionlint = "1.7.12"
 shellcheck = "0.11.0"
+# タグを打ったら、バイナリを GitHub Releases に公開する。
+goreleaser = "2.20.3"
 
 [tasks.test]
 run = "go test -race ./..."
@@ -27,3 +29,7 @@ run = "go run ./cmd/sakusaku-roppou"
 depends = ["dev:valkey"]
 env = { SAKUSAKU_TEST_VALKEY_ADDR = "127.0.0.1:56379" }
 run = "go test -race ./..."
+
+# 公開せずに、リリースのアーカイブを dist/ に作る。
+[tasks."release:snapshot"]
+run = "goreleaser release --snapshot --clean"

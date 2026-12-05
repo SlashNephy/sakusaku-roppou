@@ -1,0 +1,54 @@
+# yaml-language-server: $schema=https://goreleaser.com/static/schema.json
+# さくさく六法のバイナリを、GitHub Releases に公開する (設計書 12 章)。
+# タグ (v*) を push すると、release.yml がこの設定で GoReleaser を動かす。コンテナイメージは image.yml が公開する。
+version: 2
+
+project_name: sakusaku-roppou
+
+builds:
+  - id: sakusaku-roppou
+    main: ./cmd/sakusaku-roppou
+    binary: sakusaku-roppou
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+      - darwin
+      - windows
+    goarch:
+      - amd64
+      - arm64
+    flags:
+      - -trimpath
+    # コンテナイメージと同じく、バージョンを main.version に埋め込む。
+    ldflags:
+      - -s -w -X main.version={{ .Version }}
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+archives:
+  - id: sakusaku-roppou
+    formats:
+      - tar.gz
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    # Windows では tar.gz を標準の機能で開けないので、zip にする。
+    format_overrides:
+      - goos: windows
+        formats:
+          - zip
+    files:
+      - LICENSE
+      - README.md
+
+checksum:
+  name_template: checksums.txt
+
+snapshot:
+  version_template: "{{ incpatch .Version }}-snapshot+{{ .ShortCommit }}"
+
+changelog:
+  use: github-native
+
+release:
+  github:
+    owner: SlashNephy
+    name: sakusaku-roppou

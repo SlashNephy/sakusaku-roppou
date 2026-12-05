@@ -33,6 +33,14 @@ MCP のエンドポイントは `http://localhost:8080/mcp` です。手元で�
 SAKUSAKU_PORT=18080 SAKUSAKU_METRICS_PORT=19090 docker compose --profile app up -d --build
 ```
 
+### 配布物から起動する
+
+main の最新のコンテナイメージは `ghcr.io/slashnephy/sakusaku-roppou:edge` で公開しています。リリースした版は `ghcr.io/slashnephy/sakusaku-roppou:<版>` のコンテナイメージと、[GitHub Releases](https://github.com/SlashNephy/sakusaku-roppou/releases) のバイナリ（Linux、macOS、Windows の amd64 と arm64）で配布します。どちらも起動には Valkey と環境変数 `VALKEY_ADDR` が要ります。
+
+```bash
+docker run -p 8080:8080 -e VALKEY_ADDR=valkey.example.com:6379 ghcr.io/slashnephy/sakusaku-roppou:edge
+```
+
 ### MCP クライアントから接続する
 
 Claude Code からは次のコマンドで追加します。
@@ -84,6 +92,7 @@ mise install
 | `mise run test:valkey` | Valkey を起動し、Valkey を使うテストも含めて実行する |
 | `mise run lint` | golangci-lint を実行する |
 | `mise run fmt` | コードを整形する |
+| `mise run release:snapshot` | 公開せずに、リリースのアーカイブを `dist/` に作る |
 
 テストのモックは `go.uber.org/mock` の mockgen で生成します。interface を変えたら、`mise x -- go generate ./...` で作り直します。
 
