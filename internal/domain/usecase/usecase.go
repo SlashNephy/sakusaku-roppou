@@ -25,9 +25,9 @@ const (
 // minAsof は法令の時点の下限である。e-Gov 法令 API は、これより前の時点のデータを持たない。
 const minAsof = "2017-04-01"
 
-// jst は日本標準時である。法令の施行日は日本の日付で決まる。
+// jstOffset は日本標準時の UTC からの時差 (秒) である。法令の施行日は日本の日付で決まる。
 // コンテナに時刻帯のデータがなくても動くよう、固定の時差で表す。
-var jst = time.FixedZone("JST", 9*60*60)
+const jstOffset = 9 * 60 * 60
 
 // 入力の誤りを示すエラー。web はこれらを入力の誤りとして利用者に伝える。
 var (
@@ -94,21 +94,6 @@ func NewService(repo domain.LawRepository, maxChars int, opts ...Option) *Servic
 // MaxChars は本文の 1 回の出力の上限 (文字数) を返す。
 func (s *Service) MaxChars() int {
 	return s.maxChars
-}
-
-// fetchAsof はデータ源に渡す時点を返す。
-// 省略されたときは今日の日付を明示して渡す。データ源の応答をキャッシュするとき、改正の施行日をまたいで
-// 古い版を「現時点の法令」として返さないよう、キャッシュのキーに日付を含めるためである。
-// 法令履歴 ID で取得するときは版が決まるので、時点は渡さない。
-func (s *Service) fetchAsof(law, asof string) string {
-	if domain.IsRevisionID(law) {
-		return ""
-	}
-	if asof != "" {
-		return asof
-	}
-
-	return s.now().In(jst).Format(time.DateOnly)
 }
 
 // appliedAsof は結果に示す時点を返す。法令履歴 ID で取得したときは時点を使わないので、空にする。
@@ -445,6 +430,21 @@ func (s *Service) ListRevisions(ctx context.Context, law string, limit int) (*do
 	return &limited, total, nil
 }
 
+// fetchAsof はデータ源に渡す時点を返す。
+// 省略されたときは今日の日付を明示して渡す。データ源の応答をキャッシュするとき、改正の施行日をまたいで
+// 古い版を「現時点の法令」として返さないよう、キャッシュのキーに日付を含めるためである。
+// 法令履歴 ID で取得するときは版が決まるので、時点は渡さない。
+func (s *Service) fetchAsof(law, asof string) string {
+	if domain.IsRevisionID(law) {
+		return ""
+	}
+	if asof != "" {
+		return asof
+	}
+
+	return s.now().In(time.FixedZone("JST", jstOffset)).Format(time.DateOnly)
+}
+
 func (s *Service) page(doc *domain.Document, elm string, part int) (*TextResult, error) {
 	parts := lawdoc.Split(lawdoc.Render(doc.Root), s.maxChars)
 	if part < 0 || part >= len(parts) {
@@ -466,11 +466,11 @@ func (s *Service) page(doc *domain.Document, elm string, part int) (*TextResult,
 // 取り直せなくても、少なくとも法令の指定は返す。
 func (s *Service) articleNotFound(ctx context.Context, target, elm, asof, fetchAsof string) (*ArticleResult, error) {
 	out := &ArticleResult{
-		Fetched: domain.Fetched{FetchedAt: s.now()},
-		Status:  ArticleNotFound,
-		Law:     &domain.Law{ID: target},
-		Asof:    asof,
-		Elm:     elm,
+		FetchedAt: s.now(),
+		Status:    ArticleNotFound,
+		Law:       &domain.Law{ID: target},
+		Asof:      asof,
+		Elm:       elm,
 	}
 
 	// 法令の情報を取り直せなくても、条がないという結果は返す。
