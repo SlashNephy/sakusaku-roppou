@@ -69,6 +69,27 @@ func TestMemoryLimiter_Capacity(t *testing.T) {
 	assert.Equal(t, 1, l.Len(), "窓が変わると、古い窓のカウンターをまとめて捨てる")
 }
 
+func TestMemoryLimiter_Windows(t *testing.T) {
+	t.Parallel()
+
+	l := ratelimit.NewMemoryLimiter(ratelimit.DefaultMemoryCapacity)
+	allow := func(key string, window time.Duration) bool {
+		d, err := l.Allow(context.Background(), key, 1, window)
+		require.NoError(t, err)
+
+		return d.Allowed
+	}
+
+	// 分の境目をまたぐと数え直しになるので、境目の近くなら次の分まで待つ。
+	if until := time.Until(time.Now().Truncate(time.Minute).Add(time.Minute)); until < time.Second {
+		time.Sleep(until)
+	}
+	// 秒の窓と分の窓を交互に数えても、互いのカウンターを捨てない。
+	assert.True(t, allow("minute", time.Minute))
+	assert.True(t, allow("second", time.Second))
+	assert.False(t, allow("minute", time.Minute), "秒の窓を数えても、分の窓のカウンターは残る")
+}
+
 func TestClientLimiter_AllowClient(t *testing.T) {
 	t.Parallel()
 

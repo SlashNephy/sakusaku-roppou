@@ -91,14 +91,16 @@ type MemoryLimiter struct {
 	mu       sync.Mutex
 	counters map[string]*memoryCounter
 	capacity int
-	// sweptIndex は、古い窓のカウンターを最後に捨てたときの窓の番号である。
-	sweptIndex int64
+	// sweptIndex は、窓の長さごとに、古い窓のカウンターを最後に捨てたときの窓の番号である。
+	// 秒の窓と分の窓のように、長さの違う窓を同じ MemoryLimiter で数えても、互いのカウンターを捨てないようにする。
+	sweptIndex map[time.Duration]int64
 	now        func() time.Time
 }
 
 type memoryCounter struct {
-	index int64
-	count int
+	window time.Duration
+	index  int64
+	count  int
 }
 
 var _ Limiter = new(MemoryLimiter)
@@ -108,7 +110,12 @@ const DefaultMemoryCapacity = 100_000
 
 // NewMemoryLimiter は MemoryLimiter を作る。capacity はカウンターの数の上限である。
 func NewMemoryLimiter(capacity int) *MemoryLimiter {
-	return &MemoryLimiter{counters: map[string]*memoryCounter{}, capacity: capacity, now: time.Now}
+	return &MemoryLimiter{
+		counters:   map[string]*memoryCounter{},
+		capacity:   capacity,
+		sweptIndex: map[time.Duration]int64{},
+		now:        time.Now,
+	}
 }
 
 // Allow は窓ごとに回数を数え、上限以下なら許可する。
@@ -124,13 +131,13 @@ func (l *MemoryLimiter) Allow(_ context.Context, key string, limit int, window t
 	defer l.mu.Unlock()
 
 	// 古い窓のカウンターは、窓が変わったときに 1 回だけまとめて捨てる。要求のたびには走査しない。
-	if index != l.sweptIndex {
+	if swept, ok := l.sweptIndex[window]; !ok || index != swept {
 		for k, c := range l.counters {
-			if c.index != index {
+			if c.window == window && c.index != index {
 				delete(l.counters, k)
 			}
 		}
-		l.sweptIndex = index
+		l.sweptIndex[window] = index
 	}
 
 	c, ok := l.counters[key]
@@ -143,7 +150,7 @@ func (l *MemoryLimiter) Allow(_ context.Context, key string, limit int, window t
 				break
 			}
 		}
-		c = &memoryCounter{index: index}
+		c = &memoryCounter{window: window, index: index}
 		l.counters[key] = c
 	}
 	c.count++

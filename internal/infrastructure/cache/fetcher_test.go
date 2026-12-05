@@ -147,6 +147,35 @@ func TestFetcher_Fetch_StoreUnavailable(t *testing.T) {
 	}
 }
 
+func TestFetcher_Fetch_Deadline(t *testing.T) {
+	t.Parallel()
+
+	ctrl := gomock.NewController(t)
+	store := cachemock.NewMockStore(ctrl)
+	store.EXPECT().Get(gomock.Any(), gomock.Any()).Return(nil, false, nil)
+	store.EXPECT().Set(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	next := egovmock.NewMockFetcher(ctrl)
+	next.EXPECT().Fetch(gomock.Any(), gomock.Any()).DoAndReturn(func(context.Context, *egov.Request) (*egov.Response, error) {
+		// e-Gov が応答しない状態を模す。テストの終わりまで返さない。
+		<-release
+
+		return &egov.Response{}, nil
+	}).MaxTimes(1)
+
+	f, err := cache.NewFetcher(next, store, cache.DefaultTTLs(), slog.New(slog.DiscardHandler), nil)
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	_, err = f.Fetch(ctx, &egov.Request{Endpoint: egov.EndpointLawData, PathParam: civilLawID})
+
+	require.ErrorIs(t, err, context.DeadlineExceeded, "e-Gov が応答しなくても、呼び出し元は自分の期限で戻る")
+	assert.Less(t, time.Since(start), time.Second)
+}
+
 func TestKey(t *testing.T) {
 	t.Parallel()
 

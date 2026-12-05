@@ -107,8 +107,9 @@ func (f *Fetcher) Fetch(ctx context.Context, req *egov.Request) (*egov.Response,
 	}
 	f.observer(req.Endpoint, false)
 
-	v, err, _ := f.group.Do(key, func() (any, error) {
-		// 呼び出し元の 1 つが取り消されても、ほかの呼び出し元への結果は返す。
+	// 同じキーへの要求は 1 回にまとめる。まとめた要求は、呼び出し元の 1 つが取り消されたり期限を過ぎたりしても
+	// 止めずに、ほかの呼び出し元への結果とキャッシュを作る。その代わり、呼び出し元は自分の期限が来たら待つのをやめて戻る。
+	ch := f.group.DoChan(key, func() (any, error) {
 		resp, err := f.next.Fetch(context.WithoutCancel(ctx), req)
 		var apiErr *egov.APIError
 		switch {
@@ -120,11 +121,18 @@ func (f *Fetcher) Fetch(ctx context.Context, req *egov.Request) (*egov.Response,
 
 		return resp, err
 	})
-	if err != nil {
-		return nil, err
+
+	var res singleflight.Result
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case res = <-ch:
+	}
+	if res.Err != nil {
+		return nil, res.Err
 	}
 
-	resp, ok := v.(*egov.Response)
+	resp, ok := res.Val.(*egov.Response)
 	if !ok {
 		return nil, errors.New("unexpected singleflight result")
 	}

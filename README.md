@@ -55,6 +55,7 @@ claude mcp add --transport http sakusaku-roppou http://localhost:8080/mcp
 | `EGOV_BASE_URL` | `https://laws.e-gov.go.jp/api/2` | e-Gov 法令 API のベース URL |
 | `EGOV_RATE_LIMIT` | `5` | e-Gov への要求の上限（全インスタンスの合計、回/秒） |
 | `EGOV_CLIENT_RATE_LIMIT` | `2` | e-Gov への要求のクライアント IP ごとの上限（回/秒） |
+| `EGOV_CLIENT_RATE_LIMIT_PER_MINUTE` | `20` | e-Gov への要求のクライアント IP ごとの上限（回/分） |
 | `EXPECTED_INSTANCES` | `2` | Valkey に接続できないときに、e-Gov への上限を割り振るインスタンス数 |
 | `CLIENT_RATE_LIMIT` | `60` | クライアント IP ごとのツール呼び出しの上限（回/分） |
 | `TRUSTED_PROXIES` | （空） | `X-Forwarded-For` を信頼するプロキシの CIDR（カンマ区切り）。ロードバランサーを置くときは必ず設定する |

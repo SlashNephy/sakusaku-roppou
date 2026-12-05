@@ -106,10 +106,11 @@ func run() error {
 	fetcher = metrics.NewEGovFetcher(fetcher, m)
 	upstreamLimiter := ratelimit.NewFallbackLimiter(sharedLimiter, ratelimit.NewMemoryLimiter(ratelimit.DefaultMemoryCapacity), cfg.ExpectedInstances, logger)
 	fetcher = ratelimit.NewFetcher(fetcher, upstreamLimiter, &ratelimit.FetcherOptions{
-		Limit:       cfg.EGovRateLimit,
-		ClientLimit: cfg.EGovClientRateLimit,
-		MaxWait:     egovMaxWait,
-		Observer:    m.ObserveEGovRateLimited,
+		Limit:                cfg.EGovRateLimit,
+		ClientLimit:          cfg.EGovClientRateLimit,
+		ClientLimitPerMinute: cfg.EGovClientRateLimitPerMinute,
+		MaxWait:              egovMaxWait,
+		Observer:             m.ObserveEGovRateLimited,
 	})
 	fetcher = egov.NewRetryFetcher(fetcher, egovMaxRetries, egovBackoff)
 	fetcher, err = cache.NewFetcher(fetcher, store, cache.DefaultTTLs(), logger, m.ObserveCache)
@@ -139,7 +140,6 @@ func run() error {
 	metricsHandler.Logger = logger
 	metricsHandler.GET("/metrics", echo.WrapHandler(promhttp.HandlerFor(m.Registry, promhttp.HandlerOpts{})))
 
-	// SIGTERM を受けたら、処理中の要求を終えてから止まる。
 	// SIGTERM を受けたら、まず /readyz を 503 にしてロードバランサーから外れるのを待ち、それから停止を始める。
 	serveCtx, stopServing := context.WithCancel(context.WithoutCancel(ctx))
 	defer stopServing()
