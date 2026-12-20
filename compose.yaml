@@ -3,7 +3,7 @@
 #   - サーバーもイメージをビルドして起動する: docker compose --profile app up -d --build
 services:
   valkey:
-    image: valkey/valkey:9.2.1-alpine@sha256:89a978dab433c98ba6dfcd06cb94a8adb57ccc465306d35e4e03bd3ce5083b66
+    image: valkey/valkey:9.2.2-alpine@sha256:ae04a5023e8dcdcf6aee74542ca38e1e55769bad888e7b2fb99c232b6a63b21a
     # キャッシュと流量制限のカウンターは、どちらも TTL を持つ。メモリが上限に達したら、TTL を持つキーから
     # 使われていないものを消す (設計書 7.3 節)。
     command: ["valkey-server", "--maxmemory", "256mb", "--maxmemory-policy", "volatile-lru"]
