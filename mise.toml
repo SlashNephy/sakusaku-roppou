@@ -5,7 +5,7 @@ go = "1.27.5"
 actionlint = "1.7.12"
 shellcheck = "0.11.0"
 # タグを打ったら、バイナリを GitHub Releases に公開する。
-goreleaser = "2.20.3"
+goreleaser = "2.20.6"
 
 [tasks.test]
 run = "go test -race ./..."
