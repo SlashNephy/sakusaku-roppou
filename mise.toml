@@ -1,5 +1,5 @@
 [tools]
-golangci-lint = "2.15.0" # go より先に置かないと、go/bin/ のバイナリが優先されてしまう
+golangci-lint = "2.16.0" # go より先に置かないと、go/bin/ のバイナリが優先されてしまう
 go = "1.27.5"
 # GitHub Actions のワークフローを検査する。actionlint は、run のシェルスクリプトを shellcheck で検査する。
 actionlint = "1.7.12"
