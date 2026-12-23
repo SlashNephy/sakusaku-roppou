@@ -29,7 +29,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       # 公開するバイナリには、キャッシュから復元したツールを使わない。
-      - uses: jdx/mise-action@v5.3.0
+      - uses: jdx/mise-action@v5.6.1
         with:
           cache: false
       - run: goreleaser release --clean
