@@ -4,7 +4,7 @@
 # docker buildx build --platform linux/amd64,linux/arm64 --build-arg VERSION=v1.0.0 . のようにビルドする。
 # Go のビルドはビルドするマシンのアーキテクチャ ($BUILDPLATFORM) で行い、対象のアーキテクチャへクロスコンパイルする。
 
-FROM --platform=$BUILDPLATFORM golang:1.27.4@sha256:6c84d962396dfb090cedb41e7ec9e9f979888641bb159a317a2bcb11c4f99bd5 AS build
+FROM --platform=$BUILDPLATFORM golang:1.27.5@sha256:3e9fdd830830e9c6005d172aefd8a14aa1fd193c9975c6cb244b7810173f6d1a AS build
 ARG TARGETOS
 ARG TARGETARCH
 ARG VERSION="(devel)"
