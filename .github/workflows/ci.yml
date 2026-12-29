@@ -58,7 +58,7 @@ jobs:
     # 全インスタンスで流量制限の回数を共有するテスト (SAKUSAKU_TEST_VALKEY_ADDR) のために、Valkey を立てる。
     services:
       valkey:
-        image: valkey/valkey:9.2.2-alpine@sha256:ae04a5023e8dcdcf6aee74542ca38e1e55769bad888e7b2fb99c232b6a63b21a
+        image: valkey/valkey:9.2.2-alpine@sha256:63acba13b60aa26caba528dd1db935fc635607daf043cd49f76162187059784c
         ports:
           - 6379:6379
         options: >-
